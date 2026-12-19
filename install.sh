@@ -206,6 +206,11 @@ if [[ "$START_AFTER" == true ]]; then
   fi
 fi
 
+if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
+  warn "$BIN_DIR no está en tu \$PATH. Agregá esta línea a tu ~/.zshrc o ~/.bashrc:"
+  warn "  export PATH=\"\$HOME/.local/bin:\$PATH\""
+fi
+
 cat <<EOF
 
 Instalación de PixelPaper completada.
