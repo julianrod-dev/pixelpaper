@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Living Worlds Wallpaper Switcher
+Comment=Change landscape, time of day, framing, and WebGL upscaling shader for Mark Ferrari's Living Worlds wallpaper
+Exec=@BIN_DIR@/living-worlds-ctl menu
+Icon=preferences-desktop-wallpaper
+Terminal=false
+Type=Application
+Categories=Settings;DesktopSettings;
+Keywords=wallpaper;pixel;mark ferrari;living worlds;shader;fondo;

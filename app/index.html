@@ -1,0 +1,65 @@
+<!doctype html>
+
+<html lang="en">
+<head>
+	<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+	<title>Living Worlds in HTML5</title>
+	<meta name="generator" content="TextMate http://macromates.com/">
+	<meta name="author" content="Joseph Huckaby">
+	<meta http-equiv="X-UA-Compatible" content="chrome=1">
+	<!-- Date: 2010-07-17 -->
+	<link rel="stylesheet" type="text/css" href="style.css" >
+	<script type="text/javascript" src="oop.js"></script>
+	<script type="text/javascript" src="tools.js"></script>
+	<script type="text/javascript" src="cookie.js"></script>
+	<script type="text/javascript" src="palette.js"></script>
+	<script type="text/javascript" src="bitmap.js"></script>
+	<script type="text/javascript" src="scenes.js"></script>
+	<script type="text/javascript" src="tween.js"></script>
+	<script type="text/javascript" src="framecount.js"></script>
+	<script type="text/javascript" src="main.js"></script>
+	<script type="text/javascript" src="upscaler.js"></script>
+</head>
+<body>
+	<!-- center canvas -->
+	<div id="container">
+		<div id="d_loading"></div>
+		<canvas id="mycanvas" width="640" height="480"></canvas>
+	</div>
+
+	
+	<script language="JavaScript">
+		if (document.addEventListener) {
+			// Good browsers
+			document.addEventListener( "DOMContentLoaded", function() {
+				document.removeEventListener( "DOMContentLoaded", arguments.callee, false );
+				CC.init();
+			}, false );
+
+			// Just in case
+			window.addEventListener( "load", function() {
+				window.removeEventListener( "load", arguments.callee, false );
+				CC.init();
+			}, false );
+
+			window.addEventListener("resize", function () {
+				CC.handleResize();
+			}, false);
+		}
+	</script>
+	
+</body>
+</html>
+
+
+
+
+
+<!--
+     FILE ARCHIVED ON 5:20:57 Mar 26, 2016 AND RETRIEVED FROM THE
+     INTERNET ARCHIVE ON 16:19:49 Aug 21, 2016.
+     JAVASCRIPT APPENDED BY WAYBACK MACHINE, COPYRIGHT INTERNET ARCHIVE.
+
+     ALL OTHER CONTENT MAY ALSO BE PROTECTED BY COPYRIGHT (17 U.S.C.
+     SECTION 108(a)(3)).
+-->

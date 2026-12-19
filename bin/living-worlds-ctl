@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""
+Controller & interactive dmenu switcher for Living Worlds Landscapes Wayland wallpaper.
+Supports Noctalia dmenu, rofi, fuzzel, wofi, tofi, or a custom launcher via LW_DMENU_CMD.
+"""
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+CONFIG_DIR = Path.home() / ".config/living-worlds"
+CONFIG_PATH = CONFIG_DIR / "config.json"
+
+SCENES = [
+    (0, "January - Winter Forest - Clear"),
+    (1, "January - Winter Forest - Snow"),
+    (2, "February - Mountain Stream - Clear"),
+    (3, "February - Mountain Stream - Cloudy"),
+    (4, "March - Monolith Plains - Clear"),
+    (5, "April - Deep Forest - Clear"),
+    (6, "April - Deep Forest - Rain"),
+    (7, "May - Jungle Waterfall - Clear"),
+    (8, "May - Jungle Waterfall - Cloudy"),
+    (9, "May - Jungle Waterfall - Rain"),
+    (10, "June - Crystal Caves - Clear"),
+    (11, "July - Desert - Clear"),
+    (12, "July - Desert - Cloudy"),
+    (13, "August - Aquarius (Coral Reef) - Clear"),
+    (14, "September - Seascape - Clear"),
+    (15, "September - Seascape - Cloudy"),
+    (16, "Early October - Haunted Ruins - Clear"),
+    (17, "Late October - Haunted Ruins - Clear"),
+    (18, "Late October - Haunted Ruins - Rain"),
+    (19, "November - Mirror Pond - Clear"),
+    (20, "November - Mirror Pond - Rain"),
+    (21, "December - Winter Manor - Clear"),
+]
+
+VALID_SHADERS = ("soft", "painterly", "xbr", "smooth", "pixelated")
+
+DEFAULT_CONFIG = {
+    "scene": 21,
+    "calendar_mode": True,
+    "random_mode": False,
+    "random_delay": 10,
+    "sync_time": True,
+    "time": 12,
+    "time_mult": 1,
+    "stretch": "horizontal",
+    "fps": 30,
+    "speed": 1.0,
+    "blend_shift": True,
+    "audio_enabled": False,
+    "audio_volume": 0.5,
+    "transition_fade": True,
+    "shader": "soft",
+}
+
+
+def load_config() -> dict:
+    cfg = dict(DEFAULT_CONFIG)
+    if CONFIG_PATH.exists():
+        cfg.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+    return cfg
+
+
+def save_config(cfg: dict):
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(CONFIG_PATH)
+
+
+def detect_dmenu_cmd(prompt: str) -> list[str] | None:
+    custom = os.environ.get("LW_DMENU_CMD", "").strip()
+    if custom:
+        return [arg.replace("{prompt}", prompt) for arg in shlex.split(custom)]
+
+    candidates = [
+        ("noctalia", ["noctalia", "dmenu", "--prompt", prompt]),
+        ("rofi", ["rofi", "-dmenu", "-i", "-p", prompt]),
+        ("fuzzel", ["fuzzel", "--dmenu", "--prompt", f"{prompt}: "]),
+        ("wofi", ["wofi", "--dmenu", "--prompt", prompt]),
+        ("tofi", ["tofi", "--prompt-text", f"{prompt}: "]),
+        ("dmenu", ["dmenu", "-i", "-p", prompt]),
+    ]
+    for binary, cmd in candidates:
+        if shutil.which(binary):
+            return cmd
+    return None
+
+
+def dmenu(prompt: str, options: list[str]) -> str | None:
+    cmd = detect_dmenu_cmd(prompt)
+    if not cmd:
+        print(
+            "Error: no se encontró ningún lanzador dmenu (noctalia, rofi, fuzzel, wofi, tofi o dmenu).\n"
+            "Podés definir LW_DMENU_CMD o usar la CLI directamente (living-worlds-ctl --help).",
+            file=sys.stderr,
+        )
+        return None
+
+    proc = subprocess.run(
+        cmd,
+        input="\n".join(options),
+        text=True,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        return None
+    choice = proc.stdout.strip()
+    return choice if choice else None
+
+
+def run_menu():
+    cfg = load_config()
+    mode_label = (
+        "Calendar (mes actual)"
+        if cfg["calendar_mode"]
+        else ("Random" if cfg["random_mode"] else f"Paisaje fijo ({cfg['scene']})")
+    )
+    time_label = (
+        f"Hora real ({cfg['time_mult']}x)"
+        if cfg["sync_time"]
+        else f"Hora fija ({cfg['time']:02d}:00)"
+    )
+    sound_label = "Activado" if cfg["audio_enabled"] else "Desactivado"
+
+    items = [
+        f"★ Modo Calendario (según el mes actual){' [activo]' if cfg['calendar_mode'] else ''}",
+        f"✦ Modo Aleatorio (cada 10 min){' [activo]' if cfg['random_mode'] and not cfg['calendar_mode'] else ''}",
+        f"☀ Hora del día [{time_label}]",
+        f"▣ Escala / Encuadre [{cfg['stretch']}]",
+        f"✦ Filtro / Shader [{cfg['shader']}]",
+        f"♪ Sonido ambiente [{sound_label}]",
+        "────────── Paisajes ──────────",
+    ]
+    for idx, title in SCENES:
+        active = (not cfg["calendar_mode"] and not cfg["random_mode"] and cfg["scene"] == idx)
+        marker = " [activo]" if active else ""
+        items.append(f"{idx:02d}: {title}{marker}")
+
+    choice = dmenu(f"Living Worlds ({mode_label})", items)
+    if not choice or choice.startswith("──"):
+        return
+
+    if choice.startswith("★ Modo Calendario"):
+        cfg["calendar_mode"] = True
+        cfg["random_mode"] = False
+        save_config(cfg)
+    elif choice.startswith("✦ Modo Aleatorio"):
+        cfg["calendar_mode"] = False
+        cfg["random_mode"] = True
+        save_config(cfg)
+    elif choice.startswith("☀ Hora del día"):
+        t_choice = dmenu(
+            "Hora del día",
+            [
+                "Hora real (1x)",
+                "Ciclo acelerado (60x)",
+                "Ciclo rápido (240x)",
+                "Amanecer (06:00)",
+                "Mañana (09:00)",
+                "Mediodía (12:00)",
+                "Atardecer (18:00)",
+                "Crepúsculo (20:00)",
+                "Noche (23:00)",
+            ],
+        )
+        if not t_choice:
+            return
+        if t_choice.startswith("Hora real"):
+            cfg["sync_time"] = True
+            cfg["time_mult"] = 1
+        elif "(60x)" in t_choice:
+            cfg["sync_time"] = True
+            cfg["time_mult"] = 60
+        elif "(240x)" in t_choice:
+            cfg["sync_time"] = True
+            cfg["time_mult"] = 240
+        else:
+            hour = int(t_choice.split("(")[1].split(":")[0])
+            cfg["sync_time"] = False
+            cfg["time"] = hour
+        save_config(cfg)
+    elif choice.startswith("▣ Escala"):
+        s_choice = dmenu(
+            "Escala del pixel art",
+            [
+                "horizontal — Llenar pantalla sin deformar (recomendado)",
+                "fill — Estirar a pantalla completa (16:9)",
+                "vertical — Ajustar 4:3 completo con bordes",
+            ],
+        )
+        if not s_choice:
+            return
+        cfg["stretch"] = s_choice.split(" ")[0]
+        save_config(cfg)
+    elif choice.startswith("✦ Filtro"):
+        sh_choice = dmenu(
+            "Filtro de reescalado (WebGL)",
+            [
+                "soft — Pictórico suave (de-dither + xBR-lv2)",
+                "painterly — Pictórico nítido (de-dither + xBR-lv2 + detalle)",
+                "xbr — xBR-lv2 puro (bordes reconstruidos)",
+                "smooth — Catmull-Rom + de-dither (suave natural)",
+                "pixelated — Pixel art original 640×480",
+            ],
+        )
+        if not sh_choice:
+            return
+        cfg["shader"] = sh_choice.split(" ")[0]
+        save_config(cfg)
+    elif choice.startswith("♪ Sonido"):
+        cfg["audio_enabled"] = not cfg["audio_enabled"]
+        save_config(cfg)
+    elif ":" in choice:
+        idx = int(choice.split(":")[0])
+        cfg["calendar_mode"] = False
+        cfg["random_mode"] = False
+        cfg["scene"] = idx
+        save_config(cfg)
+
+
+def print_help():
+    print(
+        """Uso: living-worlds-ctl [comando] [argumentos]
+
+Comandos:
+  menu                                         Abre el selector interactivo (dmenu)
+  list                                         Lista los 22 paisajes disponibles
+  scene <0-21|texto>                           Selecciona un paisaje por número o nombre
+  mode <calendar|random|fixed> [minutos]       Cambia el modo de selección
+  time <sync|fast|0-24> [mult]                 Sincroniza hora real, acelera o fija una hora
+  stretch <horizontal|fill|vertical|none>      Cambia el encuadre
+  shader <soft|painterly|xbr|smooth|pixelated> Cambia el filtro de reescalado WebGL
+  fps <5-60>                                   Ajusta los FPS (default: 30)
+  audio <on|off>                               Activa o desactiva el sonido ambiente
+  status                                       Muestra la configuración actual
+"""
+    )
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] == "menu":
+        run_menu()
+        return
+
+    cmd = args[0]
+    cfg = load_config()
+
+    if cmd in ("-h", "--help", "help"):
+        print_help()
+    elif cmd == "list":
+        for idx, title in SCENES:
+            print(f"{idx:02d}: {title}")
+    elif cmd == "status":
+        print(json.dumps(cfg, indent=2))
+    elif cmd == "scene" and len(args) >= 2:
+        q = " ".join(args[1:]).lower()
+        found = None
+        if q.isdigit():
+            n = int(q)
+            if 0 <= n < len(SCENES):
+                found = n
+        else:
+            for idx, title in SCENES:
+                if q in title.lower():
+                    found = idx
+                    break
+        if found is None:
+            print(f"Paisaje no encontrado: {q}", file=sys.stderr)
+            sys.exit(1)
+        cfg["calendar_mode"] = False
+        cfg["random_mode"] = False
+        cfg["scene"] = found
+        save_config(cfg)
+        print(f"Paisaje activo: {SCENES[found][1]}")
+    elif cmd == "mode" and len(args) >= 2:
+        m = args[1].lower()
+        if m == "calendar":
+            cfg["calendar_mode"] = True
+            cfg["random_mode"] = False
+        elif m == "random":
+            cfg["calendar_mode"] = False
+            cfg["random_mode"] = True
+            if len(args) >= 3:
+                cfg["random_delay"] = float(args[2])
+        elif m == "fixed":
+            cfg["calendar_mode"] = False
+            cfg["random_mode"] = False
+        else:
+            print("Modos válidos: calendar, random, fixed", file=sys.stderr)
+            sys.exit(1)
+        save_config(cfg)
+    elif cmd == "time" and len(args) >= 2:
+        t = args[1].lower()
+        if t == "sync":
+            cfg["sync_time"] = True
+            cfg["time_mult"] = 1
+        elif t == "fast":
+            cfg["sync_time"] = True
+            cfg["time_mult"] = int(args[2]) if len(args) >= 3 else 60
+        elif t.isdigit() and 0 <= int(t) <= 24:
+            cfg["sync_time"] = False
+            cfg["time"] = int(t)
+        else:
+            print("Valores válidos: sync, fast [mult], o una hora 0-24", file=sys.stderr)
+            sys.exit(1)
+        save_config(cfg)
+    elif cmd == "stretch" and len(args) >= 2:
+        s = args[1].lower()
+        if s not in ("horizontal", "fill", "vertical", "none"):
+            print("Valores válidos: horizontal, fill, vertical, none", file=sys.stderr)
+            sys.exit(1)
+        cfg["stretch"] = s
+        save_config(cfg)
+    elif cmd == "shader" and len(args) >= 2:
+        sh = args[1].lower()
+        if sh not in VALID_SHADERS:
+            print(f"Valores válidos: {', '.join(VALID_SHADERS)}", file=sys.stderr)
+            sys.exit(1)
+        cfg["shader"] = sh
+        save_config(cfg)
+    elif cmd == "fps" and len(args) >= 2:
+        cfg["fps"] = max(5, min(60, int(args[1])))
+        save_config(cfg)
+    elif cmd == "audio" and len(args) >= 2:
+        cfg["audio_enabled"] = args[1].lower() in ("on", "true", "1", "yes")
+        save_config(cfg)
+    else:
+        print_help()
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

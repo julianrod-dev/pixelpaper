@@ -1,0 +1,17 @@
+{
+  "scene": 14,
+  "calendar_mode": false,
+  "random_mode": false,
+  "random_delay": 10,
+  "sync_time": true,
+  "time": 12,
+  "time_mult": 1,
+  "stretch": "horizontal",
+  "fps": 30,
+  "speed": 1.0,
+  "blend_shift": true,
+  "audio_enabled": false,
+  "audio_volume": 0.5,
+  "transition_fade": true,
+  "shader": "soft"
+}
