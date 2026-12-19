@@ -1,6 +1,6 @@
 // Lightweight zero-dependency GIF87a / GIF89a decoder for PixelPaper.
-// Produces full composited RGBA frames (handling LZW, interlacing, local color tables,
-// transparency, and all 4 GIF disposal methods) so every frame feeds directly into WebGL.
+// Stores compact 8-bit indexed frame patches (~100x less RAM than full RGBA arrays)
+// and composites frames on demand into a single reusable RGBA buffer for WebGL.
 (function (root) {
   "use strict";
 
@@ -106,7 +106,7 @@
     return out;
   }
 
-  function decode(buffer) {
+  function parse(buffer) {
     var bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
     var pos = 0;
 
@@ -156,23 +156,14 @@
     var height = readU16();
     var packed = readByte();
     var bgIndex = readByte();
-    readByte(); // pixel aspect ratio
+    readByte();
 
     var hasGct = (packed & 0x80) !== 0;
     var gctSize = 1 << ((packed & 0x07) + 1);
     var gct = null;
     if (hasGct) {
-      gct = bytes.subarray(pos, pos + gctSize * 3);
+      gct = new Uint8Array(bytes.subarray(pos, pos + gctSize * 3));
       pos += gctSize * 3;
-    }
-
-    // Compositing canvas RGBA
-    var canvas = new Uint8ClampedArray(width * height * 4);
-    for (var p = 0; p < canvas.length; p += 4) {
-      canvas[p] = 0;
-      canvas[p + 1] = 0;
-      canvas[p + 2] = 0;
-      canvas[p + 3] = 255;
     }
 
     var frames = [];
@@ -181,19 +172,16 @@
     while (pos < bytes.length) {
       var block = readByte();
       if (block === 0x3b) {
-        // Trailer
         break;
       } else if (block === 0x21) {
-        // Extension
         var label = readByte();
         if (label === 0xf9) {
-          // Graphic Control Extension
           var blockSize = readByte();
           var gPacked = readByte();
           var delayCs = readU16();
           var transIdx = readByte();
           if (blockSize > 4) pos += blockSize - 4;
-          readByte(); // terminator
+          readByte();
           gce = {
             delayMs: delayCs <= 1 ? 100 : delayCs * 10,
             disposal: (gPacked >> 2) & 0x07,
@@ -203,7 +191,6 @@
           skipSubBlocks();
         }
       } else if (block === 0x2c) {
-        // Image Descriptor
         var left = readU16();
         var top = readU16();
         var fw = readU16();
@@ -215,7 +202,7 @@
 
         var palette = gct;
         if (hasLct) {
-          palette = bytes.subarray(pos, pos + lctSize * 3);
+          palette = new Uint8Array(bytes.subarray(pos, pos + lctSize * 3));
           pos += lctSize * 3;
         }
 
@@ -226,58 +213,17 @@
           indices = deinterlace(indices, fw, fh);
         }
 
-        var prevSnapshot = gce.disposal === 3 ? new Uint8ClampedArray(canvas) : null;
-
-        // Composite frame onto canvas
-        if (palette) {
-          var trans = gce.transparentIndex;
-          for (var y = 0; y < fh; y++) {
-            var dy = top + y;
-            if (dy < 0 || dy >= height) continue;
-            for (var x = 0; x < fw; x++) {
-              var dx = left + x;
-              if (dx < 0 || dx >= width) continue;
-              var idx = indices[y * fw + x];
-              if (idx === trans) continue;
-              var ci = idx * 3;
-              var di = (dy * width + dx) * 4;
-              canvas[di] = palette[ci] || 0;
-              canvas[di + 1] = palette[ci + 1] || 0;
-              canvas[di + 2] = palette[ci + 2] || 0;
-              canvas[di + 3] = 255;
-            }
-          }
-        }
-
         frames.push({
-          data: new Uint8ClampedArray(canvas),
+          left: left,
+          top: top,
+          fw: fw,
+          fh: fh,
+          indices: indices,
+          palette: palette,
+          transparentIndex: gce.transparentIndex,
+          disposal: gce.disposal,
           delayMs: gce.delayMs
         });
-
-        // Apply disposal for next frame
-        if (gce.disposal === 2) {
-          var bgR = 0, bgG = 0, bgB = 0;
-          if (gct && gce.transparentIndex !== bgIndex) {
-            bgR = gct[bgIndex * 3] || 0;
-            bgG = gct[bgIndex * 3 + 1] || 0;
-            bgB = gct[bgIndex * 3 + 2] || 0;
-          }
-          for (var ry = 0; ry < fh; ry++) {
-            var rdy = top + ry;
-            if (rdy < 0 || rdy >= height) continue;
-            for (var rx = 0; rx < fw; rx++) {
-              var rdx = left + rx;
-              if (rdx < 0 || rdx >= width) continue;
-              var rdi = (rdy * width + rdx) * 4;
-              canvas[rdi] = bgR;
-              canvas[rdi + 1] = bgG;
-              canvas[rdi + 2] = bgB;
-              canvas[rdi + 3] = 255;
-            }
-          }
-        } else if (gce.disposal === 3 && prevSnapshot) {
-          canvas.set(prevSnapshot);
-        }
 
         gce = { delayMs: 100, disposal: 0, transparentIndex: -1 };
       } else {
@@ -285,8 +231,138 @@
       }
     }
 
-    return { width: width, height: height, frames: frames };
+    return {
+      width: width,
+      height: height,
+      gct: gct,
+      bgIndex: bgIndex,
+      frames: frames
+    };
   }
 
-  root.PixelPaperGif = { decode: decode };
+  function createStream(buffer) {
+    var parsed = parse(buffer);
+    var width = parsed.width;
+    var height = parsed.height;
+    var gct = parsed.gct;
+    var bgIndex = parsed.bgIndex;
+    var frames = parsed.frames;
+    var canvas = new Uint8ClampedArray(width * height * 4);
+    var prevSnapshot = null;
+    var lastFrame = null;
+
+    function clearCanvas() {
+      var bgR = 0, bgG = 0, bgB = 0;
+      if (gct) {
+        bgR = gct[bgIndex * 3] || 0;
+        bgG = gct[bgIndex * 3 + 1] || 0;
+        bgB = gct[bgIndex * 3 + 2] || 0;
+      }
+      for (var p = 0; p < canvas.length; p += 4) {
+        canvas[p] = bgR;
+        canvas[p + 1] = bgG;
+        canvas[p + 2] = bgB;
+        canvas[p + 3] = 255;
+      }
+    }
+
+    function applyDisposal(f) {
+      if (!f) return;
+      if (f.disposal === 2) {
+        var bgR = 0, bgG = 0, bgB = 0;
+        if (gct && f.transparentIndex !== bgIndex) {
+          bgR = gct[bgIndex * 3] || 0;
+          bgG = gct[bgIndex * 3 + 1] || 0;
+          bgB = gct[bgIndex * 3 + 2] || 0;
+        }
+        for (var ry = 0; ry < f.fh; ry++) {
+          var rdy = f.top + ry;
+          if (rdy < 0 || rdy >= height) continue;
+          for (var rx = 0; rx < f.fw; rx++) {
+            var rdx = f.left + rx;
+            if (rdx < 0 || rdx >= width) continue;
+            var rdi = (rdy * width + rdx) * 4;
+            canvas[rdi] = bgR;
+            canvas[rdi + 1] = bgG;
+            canvas[rdi + 2] = bgB;
+            canvas[rdi + 3] = 255;
+          }
+        }
+      } else if (f.disposal === 3 && prevSnapshot) {
+        canvas.set(prevSnapshot);
+      }
+    }
+
+    clearCanvas();
+
+    return {
+      width: width,
+      height: height,
+      frameCount: frames.length,
+      getDelayMs: function (idx) {
+        return frames[idx] ? frames[idx].delayMs : 100;
+      },
+      renderFrame: function (idx) {
+        if (idx === 0) {
+          clearCanvas();
+          lastFrame = null;
+        } else if (lastFrame) {
+          applyDisposal(lastFrame);
+        }
+
+        var f = frames[idx];
+        if (!f) return canvas;
+
+        if (f.disposal === 3) {
+          if (!prevSnapshot) prevSnapshot = new Uint8ClampedArray(canvas.length);
+          prevSnapshot.set(canvas);
+        }
+
+        if (f.palette) {
+          var trans = f.transparentIndex;
+          var pal = f.palette;
+          var ind = f.indices;
+          var fw = f.fw;
+          var fh = f.fh;
+          var left = f.left;
+          var top = f.top;
+          for (var y = 0; y < fh; y++) {
+            var dy = top + y;
+            if (dy < 0 || dy >= height) continue;
+            var rowOff = dy * width;
+            var srcRow = y * fw;
+            for (var x = 0; x < fw; x++) {
+              var dx = left + x;
+              if (dx < 0 || dx >= width) continue;
+              var pi = ind[srcRow + x];
+              if (pi === trans) continue;
+              var ci = pi * 3;
+              var di = (rowOff + dx) * 4;
+              canvas[di] = pal[ci] || 0;
+              canvas[di + 1] = pal[ci + 1] || 0;
+              canvas[di + 2] = pal[ci + 2] || 0;
+              canvas[di + 3] = 255;
+            }
+          }
+        }
+
+        lastFrame = f;
+        return canvas;
+      }
+    };
+  }
+
+  function decode(buffer) {
+    var stream = createStream(buffer);
+    var out = [];
+    for (var i = 0; i < stream.frameCount; i++) {
+      out.push({
+        data: new Uint8ClampedArray(stream.renderFrame(i)),
+        delayMs: stream.getDelayMs(i)
+      });
+    }
+    return { width: stream.width, height: stream.height, frames: out };
+  }
+
+  root.PixelPaperGif = { parse: parse, createStream: createStream, decode: decode };
 })(typeof window !== "undefined" ? window : globalThis);

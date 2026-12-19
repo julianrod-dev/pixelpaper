@@ -215,7 +215,10 @@ class PixelPaperApp(Gtk.Application):
         host = parsed.netloc
         rel = unquote(parsed.path.lstrip("/"))
 
-        if host == "app":
+        if host == "app" and rel.startswith("__custom__/"):
+            base_dir = CUSTOM_DIR.resolve()
+            rel = rel[len("__custom__/"):]
+        elif host == "app":
             base_dir = APP_DIR.resolve()
         elif host == "custom":
             base_dir = CUSTOM_DIR.resolve()

@@ -10,6 +10,7 @@
     rafId: 0,
     speed: 1.0,
     fps: 30,
+    gifStream: null,
     frames: null,
     frameIdx: 0,
     lastStepTs: 0,
@@ -20,6 +21,25 @@
     offCanvas: null,
     offCtx: null
   };
+
+  function loadArrayBuffer(url) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open("GET", url, true);
+      xhr.responseType = "arraybuffer";
+      xhr.onload = function () {
+        if ((xhr.status >= 200 && xhr.status < 300) || (xhr.status === 0 && xhr.response)) {
+          resolve(xhr.response);
+        } else {
+          reject(new Error("XHR status " + xhr.status + " for " + url));
+        }
+      };
+      xhr.onerror = function () {
+        reject(new Error("XHR network error for " + url));
+      };
+      xhr.send();
+    });
+  }
 
   function getCanvasAndCtx() {
     var canvas = document.getElementById("mycanvas");
@@ -60,17 +80,50 @@
       } catch (e) {}
       customState.videoEl = null;
     }
+    customState.gifStream = null;
     customState.frames = null;
     customState.filename = null;
   }
 
-  function startGifLoop(token) {
+  function startGifStreamLoop(token) {
+    var pair = getCanvasAndCtx();
+    var stream = customState.gifStream;
+    if (!pair || !stream || stream.frameCount === 0) return;
+
+    function drawFrame(idx) {
+      var rgba = stream.renderFrame(idx);
+      customState.imageData.data.set(rgba);
+      pair.ctx.putImageData(customState.imageData, 0, 0);
+    }
+
+    customState.frameIdx = 0;
+    customState.lastStepTs = performance.now();
+    drawFrame(0);
+
+    if (stream.frameCount === 1) return;
+
+    function tick(now) {
+      if (!customState.active || customState.loadToken !== token) return;
+      customState.rafId = requestAnimationFrame(tick);
+
+      var speed = Math.max(0.05, customState.speed || 1.0);
+      var delay = stream.getDelayMs(customState.frameIdx) / speed;
+      if (now - customState.lastStepTs >= delay) {
+        customState.lastStepTs = now;
+        customState.frameIdx = (customState.frameIdx + 1) % stream.frameCount;
+        drawFrame(customState.frameIdx);
+      }
+    }
+
+    customState.rafId = requestAnimationFrame(tick);
+  }
+
+  function startFrameArrayLoop(token) {
     var pair = getCanvasAndCtx();
     if (!pair || !customState.frames || customState.frames.length === 0) return;
 
     function drawFrame(idx) {
-      var frame = customState.frames[idx];
-      customState.imageData.data.set(frame.data);
+      customState.imageData.data.set(customState.frames[idx].data);
       pair.ctx.putImageData(customState.imageData, 0, 0);
     }
 
@@ -97,21 +150,17 @@
   }
 
   function loadGif(url, token) {
-    fetch(url)
-      .then(function (res) {
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        return res.arrayBuffer();
-      })
+    loadArrayBuffer(url)
       .then(function (buf) {
         if (!customState.active || customState.loadToken !== token) return;
-        var decoded = window.PixelPaperGif.decode(buf);
-        if (!decoded.frames || decoded.frames.length === 0) {
+        var stream = window.PixelPaperGif.createStream(buf);
+        if (!stream || stream.frameCount === 0) {
           throw new Error("GIF has no frames");
         }
-        prepareCanvasSize(decoded.width, decoded.height);
-        customState.frames = decoded.frames;
+        prepareCanvasSize(stream.width, stream.height);
+        customState.gifStream = stream;
         if (window.CC && window.CC.hideLoading) window.CC.hideLoading();
-        startGifLoop(token);
+        startGifStreamLoop(token);
       })
       .catch(function (err) {
         console.error("[pixelpaper-custom] GIF load failed:", err);
@@ -120,13 +169,8 @@
   }
 
   function loadImageOrAnimated(url, mime, token) {
-    // Use WebCodecs ImageDecoder for animated WebP/APNG when available
     if (typeof window.ImageDecoder !== "undefined" && (mime === "image/webp" || mime === "image/png")) {
-      fetch(url)
-        .then(function (res) {
-          if (!res.ok) throw new Error("HTTP " + res.status);
-          return res.arrayBuffer();
-        })
+      loadArrayBuffer(url)
         .then(function (buf) {
           if (!customState.active || customState.loadToken !== token) return null;
           var decoder = new window.ImageDecoder({ data: buf, type: mime });
@@ -166,7 +210,7 @@
               prepareCanvasSize(off.width, off.height);
               customState.frames = frames;
               if (window.CC && window.CC.hideLoading) window.CC.hideLoading();
-              startGifLoop(token);
+              startFrameArrayLoop(token);
               return "done";
             });
           });
@@ -287,7 +331,8 @@
     customState.active = true;
     customState.filename = filename;
     var token = customState.loadToken;
-    var url = "pixelpaper://custom/" + encodeURIComponent(filename);
+    // Same-origin relative path under pixelpaper://app/__custom__/ for full WebKitGTK XHR compatibility
+    var url = "__custom__/" + encodeURIComponent(filename);
     var lower = String(filename || "").toLowerCase();
 
     if (lower.endsWith(".gif")) {
@@ -318,7 +363,6 @@
     }
   };
 
-  // Unified host configuration entrypoint called by the Wayland daemon
   var randomTimer = null;
   var lastRandomConfig = "";
 
@@ -349,7 +393,6 @@
     applyConfig: function (cfg) {
       if (!window.CC) return;
 
-      // Apply common engine settings
       document.body.style.backgroundColor = "rgb(0,0,0)";
       window.CC.setSpeed(cfg.speed);
       window.CC.settings.targetFPS = cfg.fps;
@@ -371,7 +414,6 @@
         window.CC.stopSceneAudio();
       }
 
-      // Time of day
       if (cfg.sync_time) {
         window.CC.syncTime = true;
         var now = new Date();
@@ -382,12 +424,10 @@
       }
       window.CC.timeMult = cfg.time_mult || 1;
 
-      // Upscaler shader mode
       if (window.LivingWorldsUpscaler) {
         window.LivingWorldsUpscaler.setMode(cfg.shader || "soft");
       }
 
-      // Scene selection mode
       var randomKey = cfg.random_mode ? JSON.stringify([cfg.random_delay, cfg.random_pool]) : "";
       if (!cfg.random_mode && randomTimer) {
         clearInterval(randomTimer);
