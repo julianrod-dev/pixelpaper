@@ -52,7 +52,10 @@ LIVING_WORLDS_SCENES = [
     (21, "December - Winter Manor - Clear"),
 ]
 
+BUNDLED_EXTRA_CODES = {"PATAGONIA"}
+
 EXTRA_SCENES = [
+    ("patagonia-lake", "PATAGONIA", "Patagonian Lake Cabin - 24h (16:9)"),
     ("harbor-night", "V15", "Harbor Town - Night"),
     ("fortress-dusk", "V02", "Mountain Fortress - Dusk"),
     ("water-city-fog", "V28", "Water City Gates - Fog"),
@@ -128,6 +131,8 @@ def fetch_extras() -> int:
         dest = EXTRA_DIR / f"{code}.js"
         if dest.exists() and dest.stat().st_size > 1000:
             ok += 1
+            continue
+        if code in BUNDLED_EXTRA_CODES:
             continue
         url = f"{base_url}/{code}.LBM.json"
         print(f"[pixelpaper] Descargando {title} ({code})...", flush=True)

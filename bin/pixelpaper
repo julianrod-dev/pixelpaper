@@ -47,6 +47,7 @@ INDEX_URI = "pixelpaper://app/index.html#managed"
 CUSTOM_EXTENSIONS = {".gif", ".webp", ".png", ".apng", ".jpg", ".jpeg", ".bmp", ".webm", ".mp4"}
 
 EXTRA_SCENE_IDS = [
+    ("patagonia-lake", "PATAGONIA"),
     ("harbor-night", "V15"),
     ("fortress-dusk", "V02"),
     ("water-city-fog", "V28"),

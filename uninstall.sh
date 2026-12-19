@@ -7,6 +7,7 @@ APP_DESKTOP="${XDG_DATA_HOME:-$HOME/.local/share}/applications/pixelpaper-switch
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/pixelpaper"
 SYSTEMD_UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/pixelpaper.service"
 SKILL_DIR="$HOME/.gemini/config/skills/pixelpaper"
+CREATOR_SKILL_DIR="$HOME/.gemini/config/skills/pixelpaper-scene-creator"
 
 PURGE_CONFIG=false
 REMOVE_SKILL=false
@@ -60,7 +61,7 @@ else
 fi
 
 if [[ "$REMOVE_SKILL" == true ]]; then
-  rm -rf "$SKILL_DIR"
+  rm -rf "$SKILL_DIR" "$CREATOR_SKILL_DIR"
 fi
 
 echo "[pixelpaper] Desinstalación completada."

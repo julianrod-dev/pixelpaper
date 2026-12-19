@@ -2,6 +2,7 @@
 // Downloaded into app/images/extra/<name>.js during installation (or via `pixelpaper-ctl fetch-extras`).
 
 window.EXTRA_SCENES = [
+  { id: "patagonia-lake",    name: "PATAGONIA", title: "Patagonian Lake Cabin - 24h (16:9)", sound: "V13", maxVolume: 0.4, baseTime: "native24h", bundled: true },
   { id: "harbor-night",      name: "V15",     title: "Harbor Town - Night",      sound: "V15",     maxVolume: 0.5,  baseTime: "night" },
   { id: "fortress-dusk",     name: "V02",     title: "Mountain Fortress - Dusk", sound: "V02",     maxVolume: 0.5,  baseTime: "dusk" },
   { id: "water-city-fog",    name: "V28",     title: "Water City Gates - Fog",   sound: "V28",     maxVolume: 0.5,  baseTime: "day" },

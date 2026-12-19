@@ -25,7 +25,7 @@ Uso: ./install.sh [opciones]
 
 Opciones:
   --with-systemd        Instala y habilita el servicio systemd de usuario (pixelpaper.service)
-  --with-skill [ruta]   Instala el Agent Skill (default: ~/.gemini/config/skills/pixelpaper)
+  --with-skill [ruta]   Instala los Agent Skills (default: ~/.gemini/config/skills/pixelpaper y pixelpaper-scene-creator)
   --no-extras           No descarga las 16 escenas clásicas extra de CanvasCycle
   --no-start            No inicia el daemon al finalizar la instalación
   --skip-deps-check     Omite la verificación de dependencias Python/GTK4/WebKitGTK
@@ -152,6 +152,10 @@ cp "$REPO_DIR/app/extra-scenes.js" "$APP_DIR/extra-scenes.js"
 cp "$REPO_DIR/app/gif-decoder.js" "$APP_DIR/gif-decoder.js"
 cp "$REPO_DIR/app/upscaler.js" "$APP_DIR/upscaler.js"
 cp "$REPO_DIR/app/custom-player.js" "$APP_DIR/custom-player.js"
+if [[ -d "$REPO_DIR/app/images/extra" ]]; then
+  mkdir -p "$APP_DIR/images/extra"
+  cp "$REPO_DIR/app/images/extra/"*.js "$APP_DIR/images/extra/"
+fi
 
 info "Instalando binarios en $BIN_DIR..."
 mkdir -p "$BIN_DIR"
@@ -186,9 +190,15 @@ if [[ "$INSTALL_SYSTEMD" == true ]]; then
 fi
 
 if [[ "$INSTALL_SKILL" == true ]]; then
-  info "Instalando Agent Skill en $SKILL_TARGET_DIR..."
+  info "Instalando Agent Skills en $SKILL_TARGET_DIR..."
   mkdir -p "$SKILL_TARGET_DIR"
   cp "$REPO_DIR/skill/pixelpaper/SKILL.md" "$SKILL_TARGET_DIR/SKILL.md"
+  CREATOR_SKILL_DIR="$(dirname "$SKILL_TARGET_DIR")/pixelpaper-scene-creator"
+  if [[ -f "$REPO_DIR/skill/pixelpaper-scene-creator/SKILL.md" ]]; then
+    mkdir -p "$CREATOR_SKILL_DIR"
+    cp "$REPO_DIR/skill/pixelpaper-scene-creator/SKILL.md" "$CREATOR_SKILL_DIR/SKILL.md"
+    info "Agent Skill creador instalado en $CREATOR_SKILL_DIR."
+  fi
 fi
 
 if [[ "$START_AFTER" == true ]]; then

@@ -382,7 +382,7 @@
     if (!todState.enabled) return 0.0;
     if (todState.activeKind === "living-worlds") return 0.0; // Native 24h palettes already handle lighting
     if (todState.activeKind === "extra") {
-      if (todState.activeExtraBase === "night") return 0.0;
+      if (todState.activeExtraBase === "night" || todState.activeExtraBase === "native24h") return 0.0;
       if (todState.activeExtraBase === "dusk") return 0.5;
       return 1.0;
     }

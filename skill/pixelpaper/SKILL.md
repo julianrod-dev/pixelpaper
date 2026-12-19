@@ -101,8 +101,9 @@ The daemon watches `~/.config/pixelpaper/config.json` and applies changes **live
 | `20` | November - Mirror Pond - Rain |
 | `21` | December - Winter Manor - Clear |
 
-### CanvasCycle Extra (`extra:<id>`, 16 classic scenes)
-`harbor-night`, `fortress-dusk`, `water-city-fog`, `island-fires`, `swamp-cathedral`, `deep-swamp`, `magic-marsh-cave`, `ice-wind`, `mountain-storm`, `highland-ruins`, `rough-seas`, `forest-edge`, `approaching-storm`, `pond-ripples`, `seascape-fog`, `desert-heatwave`.
+### Extra & Original 8-Bit Color-Cycling Scenes (`extra:<id>`)
+- **Bundled Original 24h (16:9):** `patagonia-lake` (Patagonian Lake Cabin — native 24h multi-palette 640×360 widescreen)
+- **CanvasCycle Classic (16 scenes):** `harbor-night`, `fortress-dusk`, `water-city-fog`, `island-fires`, `swamp-cathedral`, `deep-swamp`, `magic-marsh-cave`, `ice-wind`, `mountain-storm`, `highland-ruins`, `rough-seas`, `forest-edge`, `approaching-storm`, `pond-ripples`, `seascape-fog`, `desert-heatwave`.
 
 ## CLI & Daemon Management
 

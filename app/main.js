@@ -443,6 +443,10 @@ var CanvasCycle = {
 	},
 
 	initExtraScene: function(rawBmp, extra) {
+		if (rawBmp && rawBmp.base && rawBmp.palettes && rawBmp.timeline) {
+			this.initScene(rawBmp);
+			return;
+		}
 		this.timeline = null;
 		this.palettes = null;
 		this.todPalette = null;
@@ -631,13 +635,13 @@ var CanvasCycle = {
 	
 	initPalettes: function(pals) {
 		// create palette objects for each raw time-based palette
-		var scene = scenes[this.sceneIdx];
+		var scene = (this.sceneIdx >= 0) ? scenes[this.sceneIdx] : null;
 		
 		this.palettes = {};
 		for (var key in pals) {
 			var pal = pals[key];
 			
-			if (scene.remap) {
+			if (scene && scene.remap) {
 				for (var idx in scene.remap) {
 					pal.colors[idx][0] = scene.remap[idx][0];
 					pal.colors[idx][1] = scene.remap[idx][1];

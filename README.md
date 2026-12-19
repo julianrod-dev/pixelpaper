@@ -20,7 +20,9 @@ Motor nativo de wallpapers pixel art animados para **Wayland** (Hyprland, Sway, 
 - **Nativo en Wayland (`BACKGROUND` layer):** GTK4 + `gtk4-layer-shell` + WebKitGTK 6.0 con protocolo interno `pixelpaper://` (sin servidor HTTP ni puertos abiertos), soporte multi-monitor en caliente y `GSK_RENDERER=gl` por defecto para bajo consumo de CPU en NVIDIA + Wayland.
 - **Recarga en caliente (~150 ms):** cualquier cambio en `~/.config/pixelpaper/config.json` o en `custom/` se refleja en todos los monitores sin reiniciar.
 - **CLI + menú `dmenu` portable:** detecta `noctalia`, `rofi`, `fuzzel`, `wofi`, `tofi` o `dmenu` (o comando propio vía `PIXELPAPER_DMENU_CMD`).
-- **Agent Skill incluido:** [skill/pixelpaper/SKILL.md](skill/pixelpaper/SKILL.md) listo para asistentes compatibles con *Agent Skills*.
+- **Agent Skills incluidos:**
+  - [skill/pixelpaper/SKILL.md](skill/pixelpaper/SKILL.md) — control de escenas, shaders, hora y custom loops.
+  - [skill/pixelpaper-scene-creator/SKILL.md](skill/pixelpaper-scene-creator/SKILL.md) — guía completa para diseñar y compilar nuevas escenas originales de 8-bit *color cycling* + ciclo real de 24h (incluye [tools/build-patagonia.js](tools/build-patagonia.js) como referencia).
 
 ---
 
@@ -34,10 +36,13 @@ pixelpaper/
 ├── app/
 │   ├── index.html                         # Entrada HTML5 unificada
 │   ├── main.js                            # Motor color-cycling (Living Worlds + CanvasCycle Extra + aspect ratio dinámico)
-│   ├── extra-scenes.js                    # Catálogo de las 16 escenas clásicas de CanvasCycle
+│   ├── extra-scenes.js                    # Catálogo de escenas extra (Patagonian Lake Cabin 24h 16:9 + 16 clásicos de CanvasCycle)
+│   ├── images/extra/PATAGONIA.js          # Escena original 16:9 (640×360) con color cycling 8-bit y ciclo real 24h
 │   ├── gif-decoder.js                     # Decodificador GIF87a/GIF89a puro en JS (sin dependencias)
 │   ├── custom-player.js                   # Reproductor custom (GIF/WebP/PNG/WebM/MP4) y router de configuración
 │   └── upscaler.js                        # Pipeline WebGL de 2 pasadas (de-dither + xBR-lv2 / Catmull-Rom)
+├── tools/
+│   └── build-patagonia.js                 # Compilador de referencia (imagen 16:9 -> escena 8-bit color cycling + 24h)
 ├── config/
 │   └── default-config.json                # Configuración inicial
 ├── desktop/
@@ -45,8 +50,10 @@ pixelpaper/
 ├── systemd/
 │   └── pixelpaper.service.in
 ├── skill/
-│   └── pixelpaper/
-│       └── SKILL.md                       # Agent Skill portable
+│   ├── pixelpaper/
+│   │   └── SKILL.md                       # Agent Skill de control y configuración
+│   └── pixelpaper-scene-creator/
+│       └── SKILL.md                       # Agent Skill para crear nuevas escenas 8-bit color cycling + 24h
 ├── install.sh                             # Instalador completo
 ├── uninstall.sh                           # Desinstalador limpio
 ├── LICENSE
@@ -218,17 +225,18 @@ pixelpaper-ctl fetch-extras
 | `09` | May - Jungle Waterfall - Rain | `20` | November - Mirror Pond - Rain |
 | `10` | June - Crystal Caves - Clear | `21` | December - Winter Manor - Clear |
 
-### CanvasCycle Extra (16 escenas clásicas)
+### Escenas Extra y Originales (`extra:<id>`, 17 escenas)
 | ID (`extra:<id>`) | Escena | ID (`extra:<id>`) | Escena |
 |---|---|---|---|
-| `extra:harbor-night` | Harbor Town - Night | `extra:mountain-storm` | Mountain Storm - Day |
-| `extra:fortress-dusk` | Mountain Fortress - Dusk | `extra:highland-ruins` | Highland Ruins - Rain |
-| `extra:water-city-fog` | Water City Gates - Fog | `extra:rough-seas` | Rough Seas - Day |
-| `extra:island-fires` | Island Fires - Dusk | `extra:forest-edge` | Forest Edge - Day |
-| `extra:swamp-cathedral` | Swamp Cathedral - Day | `extra:approaching-storm` | Approaching Storm - Day |
-| `extra:deep-swamp` | Deep Swamp - Day | `extra:pond-ripples` | Pond Ripples - Dawn |
-| `extra:magic-marsh-cave` | Magic Marsh Cave - Night | `extra:seascape-fog` | Seascape - Fog |
-| `extra:ice-wind` | Ice Wind - Day | `extra:desert-heatwave` | Desert Heat Wave - Day |
+| `extra:patagonia-lake` | **Patagonian Lake Cabin - 24h (16:9)** *(original)* | `extra:mountain-storm` | Mountain Storm - Day |
+| `extra:harbor-night` | Harbor Town - Night | `extra:highland-ruins` | Highland Ruins - Rain |
+| `extra:fortress-dusk` | Mountain Fortress - Dusk | `extra:rough-seas` | Rough Seas - Day |
+| `extra:water-city-fog` | Water City Gates - Fog | `extra:forest-edge` | Forest Edge - Day |
+| `extra:island-fires` | Island Fires - Dusk | `extra:approaching-storm` | Approaching Storm - Day |
+| `extra:swamp-cathedral` | Swamp Cathedral - Day | `extra:pond-ripples` | Pond Ripples - Dawn |
+| `extra:deep-swamp` | Deep Swamp - Day | `extra:seascape-fog` | Seascape - Fog |
+| `extra:magic-marsh-cave` | Magic Marsh Cave - Night | `extra:desert-heatwave` | Desert Heat Wave - Day |
+| `extra:ice-wind` | Ice Wind - Day | | |
 
 ---
 
@@ -240,9 +248,13 @@ pixelpaper-ctl fetch-extras
 
 ---
 
-## Agent Skill incluido
+## Agent Skills incluidos
 
-El skill en [skill/pixelpaper/SKILL.md](skill/pixelpaper/SKILL.md) permite controlar PixelPaper en lenguaje natural desde asistentes compatibles con *Agent Skills* (Antigravity, Claude Code, etc.). Instalalo con:
+PixelPaper incluye dos skills portables para asistentes compatibles con *Agent Skills* (Antigravity, Claude Code, etc.):
+- [skill/pixelpaper/SKILL.md](skill/pixelpaper/SKILL.md) — controlar escenas, shaders WebGL, hora y archivos `custom/` en lenguaje natural.
+- [skill/pixelpaper-scene-creator/SKILL.md](skill/pixelpaper-scene-creator/SKILL.md) — crear nuevas escenas originales de 8-bit *color cycling* + ciclo 24h al aspect ratio exacto de tus monitores (con [tools/build-patagonia.js](tools/build-patagonia.js) como compilador de referencia).
+
+Instalalos con:
 ```bash
 ./install.sh --with-skill
 ```
