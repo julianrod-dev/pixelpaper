@@ -1,5 +1,5 @@
 [Unit]
-Description=Living Worlds Landscapes — Native Wayland Animated Wallpaper
+Description=PixelPaper — Native Wayland Animated Pixel Art Wallpaper
 PartOf=graphical-session.target
 After=graphical-session.target
 
@@ -7,7 +7,7 @@ After=graphical-session.target
 Type=simple
 Environment=GDK_BACKEND=wayland
 Environment=GSK_RENDERER=gl
-ExecStart=@BIN_DIR@/living-worlds-wallpaper
+ExecStart=@BIN_DIR@/pixelpaper
 Restart=on-failure
 RestartSec=3
 

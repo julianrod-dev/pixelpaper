@@ -226,6 +226,8 @@ var CanvasCycle = {
 	globalBrightness: 1.0,
 	lastBrightness: 0,
 	sceneIdx: -1,
+	extraSceneId: null,
+	activeExtraScene: null,
 	highlightColor: -1,
 	defaultMaxVolume: 0.5,
 	
@@ -318,8 +320,11 @@ var CanvasCycle = {
 	switchScene: function(newSceneIdx) {
 		console.log("switchScene: " + newSceneIdx);
 		if (newSceneIdx === undefined || newSceneIdx === null) return;
-		if (this.sceneIdx == newSceneIdx && this.bmp && this.inGame) return;
+		if (window.PixelPaperCustom) window.PixelPaperCustom.stop();
+		if (this.sceneIdx == newSceneIdx && !this.extraSceneId && this.bmp && this.inGame) return;
 		// switch to new scene (grab menu selection)
+		this.extraSceneId = null;
+		this.activeExtraScene = null;
 		this.sceneIdx = newSceneIdx;
 		
 		if (ua.mobile || !this.settings.transitionFade || !this.bmp) {
@@ -351,6 +356,143 @@ var CanvasCycle = {
 				},
 				category: 'scenefade'
 			});
+		}
+	},
+
+	findExtraScene: function(extraId) {
+		var list = window.EXTRA_SCENES || [];
+		var q = String(extraId || "").toLowerCase();
+		for (var i = 0; i < list.length; i++) {
+			if (list[i].id.toLowerCase() === q || list[i].name.toLowerCase() === q) {
+				return list[i];
+			}
+		}
+		return null;
+	},
+
+	switchExtraScene: function(extraId) {
+		console.log("switchExtraScene: " + extraId);
+		if (window.PixelPaperCustom) window.PixelPaperCustom.stop();
+		var extra = this.findExtraScene(extraId);
+		if (!extra) {
+			console.error("Extra scene not found: " + extraId);
+			return;
+		}
+		if (this.extraSceneId === extra.id && this.bmp && this.inGame) return;
+
+		this.sceneIdx = -1;
+		this.extraSceneId = extra.id;
+		this.activeExtraScene = extra;
+
+		if (ua.mobile || !this.settings.transitionFade || !this.bmp) {
+			this.inGame = false;
+			CanvasCycle.globalBrightness = 1.0;
+			CanvasCycle.loadExtraScene(extra);
+		} else {
+			TweenManager.removeAll({ category: 'scenefade' });
+			TweenManager.tween({
+				target: { value: this.globalBrightness, extra: extra },
+				duration: Math.floor( this.settings.targetFPS / 2 ),
+				mode: 'EaseInOut',
+				algo: 'Quadratic',
+				props: { value: 0.0 },
+				onTweenUpdate: function(tween) {
+					CanvasCycle.globalBrightness = tween.target.value;
+				},
+				onTweenComplete: function(tween) {
+					CanvasCycle.loadExtraScene(tween.target.extra);
+				},
+				category: 'scenefade'
+			});
+		}
+	},
+
+	loadExtraScene: function(extra) {
+		this.stop();
+		this.showLoading();
+
+		if (this._loadedSceneVar) {
+			try { window[this._loadedSceneVar] = null; } catch (e) {}
+			this._loadedSceneVar = null;
+		}
+		try { window.__PP_EXTRA_SCENE = null; } catch (e) {}
+		if (this._loadedSceneScript && this._loadedSceneScript.parentNode) {
+			this._loadedSceneScript.parentNode.removeChild(this._loadedSceneScript);
+			this._loadedSceneScript = null;
+		}
+
+		var self = this;
+		var targetId = extra.id;
+		var scr = document.createElement('SCRIPT');
+		scr.type = 'text/javascript';
+		scr.src = 'images/extra/' + extra.name + '.js';
+		scr.onload = function() {
+			if (self.extraSceneId !== targetId) return;
+			if (window.__PP_EXTRA_SCENE) {
+				var raw = window.__PP_EXTRA_SCENE;
+				window.__PP_EXTRA_SCENE = null;
+				self.initExtraScene(raw, extra);
+			}
+		};
+		scr.onerror = function() {
+			console.error("Failed to load extra scene script: images/extra/" + extra.name + ".js");
+			self.hideLoading();
+		};
+		this._loadedSceneScript = scr;
+		document.getElementsByTagName('HEAD')[0].appendChild(scr);
+	},
+
+	initExtraScene: function(rawBmp, extra) {
+		this.timeline = null;
+		this.palettes = null;
+		this.todPalette = null;
+		this.oldTimeOffset = -1;
+
+		this.bmp = new Bitmap(rawBmp);
+		this.bmp.optimize();
+
+		var canvas = $('mycanvas');
+		if (!canvas.getContext) return;
+		if (canvas.width !== this.bmp.width || canvas.height !== this.bmp.height) {
+			canvas.width = this.bmp.width;
+			canvas.height = this.bmp.height;
+			this.imageData = null;
+		}
+		if (!this.ctx) this.ctx = canvas.getContext('2d');
+		this.ctx.clearRect(0, 0, this.bmp.width, this.bmp.height);
+		this.ctx.fillStyle = "rgb(0,0,0)";
+		this.ctx.fillRect(0, 0, this.bmp.width, this.bmp.height);
+
+		if (!this.imageData || this.imageData.width !== this.bmp.width || this.imageData.height !== this.bmp.height) {
+			this.imageData = this.ctx.createImageData(this.bmp.width, this.bmp.height);
+		}
+		this.bmp.clear(this.imageData);
+		this.handleResize();
+
+		if (ua.mobile || !this.settings.transitionFade) {
+			this.globalBrightness = 1.0;
+		} else {
+			this.globalBrightness = 0.0;
+			TweenManager.removeAll({ category: 'scenefade' });
+			TweenManager.tween({
+				target: { value: 0 },
+				duration: Math.floor( this.settings.targetFPS / 2 ),
+				mode: 'EaseInOut',
+				algo: 'Quadratic',
+				props: { value: 1.0 },
+				onTweenUpdate: function(tween) {
+					CanvasCycle.globalBrightness = tween.target.value;
+				},
+				category: 'scenefade'
+			});
+		}
+
+		this.hideLoading();
+		this.run();
+
+		if (this.audioEnabled) {
+			this.stopSceneAudio();
+			this.startSceneAudio();
 		}
 	},
 
@@ -435,13 +577,18 @@ var CanvasCycle = {
 		
 		var canvas = $('mycanvas');
 		if (!canvas.getContext) return; // no canvas support
+		if (canvas.width !== this.bmp.width || canvas.height !== this.bmp.height) {
+			canvas.width = this.bmp.width;
+			canvas.height = this.bmp.height;
+			this.imageData = null;
+		}
 		
 		if (!this.ctx) this.ctx = canvas.getContext('2d');
 		this.ctx.clearRect(0, 0, this.bmp.width, this.bmp.height);
 		this.ctx.fillStyle = "rgb(0,0,0)";
 		this.ctx.fillRect (0, 0, this.bmp.width, this.bmp.height);
 		
-		if (!this.imageData) {
+		if (!this.imageData || this.imageData.width !== this.bmp.width || this.imageData.height !== this.bmp.height) {
 			if (this.ctx.createImageData) {
 				this.imageData = this.ctx.createImageData( this.bmp.width, this.bmp.height );
 			}
@@ -451,6 +598,7 @@ var CanvasCycle = {
 			else return; // no canvas data support
 		}
 		this.bmp.clear( this.imageData );
+		this.handleResize();
 		
 		if (ua.mobile || !this.settings.transitionFade) {
 			// no transition on mobile devices
@@ -559,11 +707,12 @@ var CanvasCycle = {
 					this.updateTimelineDisplay();
 				}
 				
-				if (this.timeOffset != this.oldTimeOffset) {
+				if (this.timeline && this.timeOffset != this.oldTimeOffset) {
 					// calculate time-of-day base colors
 					this.setTimeOfDayPalette();
 					optimize = false;
 				}
+				if (!this.timeline && this.bmp.drawCount === 0) optimize = false;
 				if (this.lastBrightness != this.globalBrightness) optimize = false;
 				if (this.highlightColor != this.lastHighlightColor) optimize = false;
 				
@@ -655,31 +804,43 @@ var CanvasCycle = {
 
 
 	handleResize: function () {
-		// custom scale logic
+		// dynamic aspect-ratio scale logic (supports 4:3, 16:9, ultrawide, etc.)
 		var canvas = document.getElementById('mycanvas');
-		var ratio = 640 / 480;
+		if (!canvas) return;
+		var cw = canvas.width || 640;
+		var ch = canvas.height || 480;
+		var imgRatio = cw / ch;
 		var width = window.innerWidth;
 		var height = window.innerHeight;
+		var winRatio = width / Math.max(1, height);
 
 		if (this.stretch === 'horizontal') {
-			// set the width of the canvas to match the height (multiplied by the ratio)
-			canvas.style.height = width / ratio + 'px';
-			canvas.style.width = width + 'px';
+			// Cover viewport while preserving aspect ratio (no black bars, no distortion)
+			if (winRatio >= imgRatio) {
+				canvas.style.width = width + 'px';
+				canvas.style.height = (width / imgRatio) + 'px';
+			} else {
+				canvas.style.height = height + 'px';
+				canvas.style.width = (height * imgRatio) + 'px';
+			}
 		}
 		else if (this.stretch === 'vertical') {
-			// set the height of the canvas to match the width (divided by the ratio)
-			canvas.style.width = height * ratio + 'px';
-			canvas.style.height = height + 'px';
+			// Contain full frame inside viewport while preserving aspect ratio
+			if (winRatio >= imgRatio) {
+				canvas.style.height = height + 'px';
+				canvas.style.width = (height * imgRatio) + 'px';
+			} else {
+				canvas.style.width = width + 'px';
+				canvas.style.height = (width / imgRatio) + 'px';
+			}
 		}
 		else if (this.stretch === 'fill') {
-			// et the canvas to the window size
 			canvas.style.width = width + 'px';
 			canvas.style.height = height + 'px';
 		}
 		else {
-			// default resolution
-			canvas.style.width = '640px';
-			canvas.style.height = '480px';
+			canvas.style.width = cw + 'px';
+			canvas.style.height = ch + 'px';
 		}
 	},
 
@@ -691,7 +852,7 @@ var CanvasCycle = {
 	
 	startSceneAudio: function() {
 		// start audio for current scene, if applicable
-		var scene = scenes[ this.sceneIdx ];
+		var scene = this.activeExtraScene || scenes[ this.sceneIdx ];
 		if (!scene) return;
 		if (scene.sound && this.audioEnabled && window.Audio) {
 			if (this.audioTrack) {
@@ -732,7 +893,7 @@ var CanvasCycle = {
 	
 	stopSceneAudio: function() {
 		// fade out and stop audio for current scene
-		var scene = scenes[ this.sceneIdx ];
+		var scene = this.activeExtraScene || scenes[ this.sceneIdx ];
 		if (!scene) return;
 		if (scene.sound && window.Audio && this.audioTrack) {
 			var track = this.audioTrack;

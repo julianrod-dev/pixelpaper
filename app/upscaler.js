@@ -466,6 +466,9 @@
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, state.texW, state.texH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.bindTexture(gl.TEXTURE_2D, state.texFbo);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, state.texW, state.texH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, state.fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, state.texFbo, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
 
     gl.activeTexture(gl.TEXTURE0);

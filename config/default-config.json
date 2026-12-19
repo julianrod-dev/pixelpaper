@@ -3,6 +3,7 @@
   "calendar_mode": false,
   "random_mode": false,
   "random_delay": 10,
+  "random_scope": "all",
   "sync_time": true,
   "time": 12,
   "time_mult": 1,

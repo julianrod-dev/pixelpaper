@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 Living Worlds Wayland Wallpaper contributors
+Copyright (c) 2026 PixelPaper contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -23,9 +23,10 @@ SOFTWARE.
 ---
 
 Third-Party Notices:
-- Original "Living Worlds" 8-bit pixel art landscapes and palettes are created
-  by Mark Ferrari (https://www.markferrari.com/) and downloaded during
-  installation from https://github.com/jmdajm7/living-worlds.
+- Original "Living Worlds" and "CanvasCycle" 8-bit pixel art landscapes and
+  palettes are created by Mark J. Ferrari (https://www.markferrari.com/) and
+  fetched during installation from their upstream sources
+  (https://github.com/jmdajm7/living-worlds and EffectGames CanvasCycle).
 - The HTML5 Canvas color-cycling engine (app/index.html, app/main.js and
   companion engine scripts) is derived from Joseph Huckaby's BlendShift HTML5
   implementation (LGPL v3.0) and jmdajm7/living-worlds.

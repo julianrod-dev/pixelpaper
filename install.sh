@@ -5,15 +5,17 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UPSTREAM_REPO="https://github.com/jmdajm7/living-worlds.git"
 
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
-DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/living-worlds-wallpaper"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/pixelpaper"
 APP_DIR="$DATA_DIR/app"
 APP_DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/living-worlds"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/pixelpaper"
+CUSTOM_DIR="$CONFIG_DIR/custom"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-SKILL_TARGET_DIR="$HOME/.gemini/config/skills/living-worlds-wallpaper"
+SKILL_TARGET_DIR="$HOME/.gemini/config/skills/pixelpaper"
 
 INSTALL_SYSTEMD=false
 INSTALL_SKILL=false
+FETCH_EXTRAS=true
 START_AFTER=true
 CHECK_DEPS=true
 
@@ -22,8 +24,9 @@ usage() {
 Uso: ./install.sh [opciones]
 
 Opciones:
-  --with-systemd        Instala y habilita el servicio systemd de usuario
-  --with-skill [ruta]   Instala el Agent Skill (default: ~/.gemini/config/skills/living-worlds-wallpaper)
+  --with-systemd        Instala y habilita el servicio systemd de usuario (pixelpaper.service)
+  --with-skill [ruta]   Instala el Agent Skill (default: ~/.gemini/config/skills/pixelpaper)
+  --no-extras           No descarga las 16 escenas clásicas extra de CanvasCycle
   --no-start            No inicia el daemon al finalizar la instalación
   --skip-deps-check     Omite la verificación de dependencias Python/GTK4/WebKitGTK
   -h, --help            Muestra esta ayuda
@@ -45,6 +48,10 @@ while [[ $# -gt 0 ]]; do
         shift
       fi
       ;;
+    --no-extras)
+      FETCH_EXTRAS=false
+      shift
+      ;;
     --no-start)
       START_AFTER=false
       shift
@@ -65,9 +72,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-info() { printf "\033[1;34m[living-worlds]\033[0m %s\n" "$*"; }
-warn() { printf "\033[1;33m[living-worlds]\033[0m %s\n" "$*" >&2; }
-err()  { printf "\033[1;31m[living-worlds]\033[0m %s\n" "$*" >&2; }
+info() { printf "\033[1;34m[pixelpaper]\033[0m %s\n" "$*"; }
+warn() { printf "\033[1;33m[pixelpaper]\033[0m %s\n" "$*" >&2; }
+err()  { printf "\033[1;31m[pixelpaper]\033[0m %s\n" "$*" >&2; }
 
 check_dependencies() {
   info "Verificando dependencias del sistema..."
@@ -131,29 +138,32 @@ if [[ "$CHECK_DEPS" == true ]]; then
   check_dependencies
 fi
 
-info "Preparando motor HTML5 y assets en $APP_DIR..."
+info "Preparando motor HTML5 y assets de Living Worlds en $APP_DIR..."
 mkdir -p "$DATA_DIR"
-if [[ ! -d "$APP_DIR/.git" && ! -d "$APP_DIR/images" ]]; then
+if [[ ! -d "$APP_DIR/images" ]]; then
   git clone --depth 1 "$UPSTREAM_REPO" "$APP_DIR"
 else
-  info "Los assets en $APP_DIR ya existen; se conservan y se actualizan los overrides locales."
+  info "Los assets en $APP_DIR ya existen; se conservan y se actualizan los módulos de PixelPaper."
 fi
 
 cp "$REPO_DIR/app/index.html" "$APP_DIR/index.html"
 cp "$REPO_DIR/app/main.js" "$APP_DIR/main.js"
+cp "$REPO_DIR/app/extra-scenes.js" "$APP_DIR/extra-scenes.js"
+cp "$REPO_DIR/app/gif-decoder.js" "$APP_DIR/gif-decoder.js"
 cp "$REPO_DIR/app/upscaler.js" "$APP_DIR/upscaler.js"
+cp "$REPO_DIR/app/custom-player.js" "$APP_DIR/custom-player.js"
 
 info "Instalando binarios en $BIN_DIR..."
 mkdir -p "$BIN_DIR"
-install -m 755 "$REPO_DIR/bin/living-worlds-wallpaper" "$BIN_DIR/living-worlds-wallpaper"
-install -m 755 "$REPO_DIR/bin/living-worlds-ctl" "$BIN_DIR/living-worlds-ctl"
+install -m 755 "$REPO_DIR/bin/pixelpaper" "$BIN_DIR/pixelpaper"
+install -m 755 "$REPO_DIR/bin/pixelpaper-ctl" "$BIN_DIR/pixelpaper-ctl"
 
 info "Instalando acceso directo (.desktop) en $APP_DESKTOP_DIR..."
 mkdir -p "$APP_DESKTOP_DIR"
-sed "s|@BIN_DIR@|$BIN_DIR|g" "$REPO_DIR/desktop/living-worlds-switcher.desktop.in" \
-  > "$APP_DESKTOP_DIR/living-worlds-switcher.desktop"
+sed "s|@BIN_DIR@|$BIN_DIR|g" "$REPO_DIR/desktop/pixelpaper-switcher.desktop.in" \
+  > "$APP_DESKTOP_DIR/pixelpaper-switcher.desktop"
 
-mkdir -p "$CONFIG_DIR"
+mkdir -p "$CONFIG_DIR" "$CUSTOM_DIR"
 if [[ ! -f "$CONFIG_DIR/config.json" ]]; then
   info "Creando configuración inicial en $CONFIG_DIR/config.json..."
   cp "$REPO_DIR/config/default-config.json" "$CONFIG_DIR/config.json"
@@ -161,30 +171,35 @@ else
   info "Conservando configuración existente en $CONFIG_DIR/config.json."
 fi
 
+if [[ "$FETCH_EXTRAS" == true ]]; then
+  info "Descargando las 16 escenas clásicas extra de CanvasCycle..."
+  "$BIN_DIR/pixelpaper-ctl" fetch-extras || warn "No se pudieron descargar todas las escenas extra; podés reintentar luego con: pixelpaper-ctl fetch-extras"
+fi
+
 if [[ "$INSTALL_SYSTEMD" == true ]]; then
   info "Instalando servicio systemd de usuario en $SYSTEMD_USER_DIR..."
   mkdir -p "$SYSTEMD_USER_DIR"
-  sed "s|@BIN_DIR@|$BIN_DIR|g" "$REPO_DIR/systemd/living-worlds-wallpaper.service.in" \
-    > "$SYSTEMD_USER_DIR/living-worlds-wallpaper.service"
+  sed "s|@BIN_DIR@|$BIN_DIR|g" "$REPO_DIR/systemd/pixelpaper.service.in" \
+    > "$SYSTEMD_USER_DIR/pixelpaper.service"
   systemctl --user daemon-reload
-  systemctl --user enable living-worlds-wallpaper.service
+  systemctl --user enable pixelpaper.service
 fi
 
 if [[ "$INSTALL_SKILL" == true ]]; then
   info "Instalando Agent Skill en $SKILL_TARGET_DIR..."
   mkdir -p "$SKILL_TARGET_DIR"
-  cp "$REPO_DIR/skill/living-worlds-wallpaper/SKILL.md" "$SKILL_TARGET_DIR/SKILL.md"
+  cp "$REPO_DIR/skill/pixelpaper/SKILL.md" "$SKILL_TARGET_DIR/SKILL.md"
 fi
 
 if [[ "$START_AFTER" == true ]]; then
   if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-    info "Iniciando Living Worlds Wallpaper..."
+    info "Iniciando PixelPaper..."
     if [[ "$INSTALL_SYSTEMD" == true ]]; then
-      systemctl --user restart living-worlds-wallpaper.service
+      systemctl --user restart pixelpaper.service
     else
-      pkill -f "$BIN_DIR/living-worlds-wallpaper" 2>/dev/null || true
-      systemd-run --user --unit=living-worlds-wallpaper "$BIN_DIR/living-worlds-wallpaper" >/dev/null 2>&1 \
-        || nohup "$BIN_DIR/living-worlds-wallpaper" >/dev/null 2>&1 &
+      pkill -f "$BIN_DIR/pixelpaper" 2>/dev/null || true
+      systemd-run --user --unit=pixelpaper "$BIN_DIR/pixelpaper" >/dev/null 2>&1 \
+        || nohup "$BIN_DIR/pixelpaper" >/dev/null 2>&1 &
     fi
   else
     warn "WAYLAND_DISPLAY no está definido; omitiendo inicio automático."
@@ -193,14 +208,16 @@ fi
 
 cat <<EOF
 
-Instalación completada.
+Instalación de PixelPaper completada.
 
 Comandos útiles:
-  $BIN_DIR/living-worlds-ctl menu
-  $BIN_DIR/living-worlds-ctl scene 14
-  $BIN_DIR/living-worlds-ctl shader soft
-  $BIN_DIR/living-worlds-ctl --help
+  $BIN_DIR/pixelpaper-ctl menu
+  $BIN_DIR/pixelpaper-ctl list
+  $BIN_DIR/pixelpaper-ctl scene harbor
+  $BIN_DIR/pixelpaper-ctl add ~/ruta/a/mi-animacion.gif
+  $BIN_DIR/pixelpaper-ctl shader soft
+  $BIN_DIR/pixelpaper-ctl --help
 
-Recordá agregar el autoarranque a tu compositor Wayland (ver README.md), o instalar el servicio systemd con:
-  ./install.sh --with-systemd
+Carpeta para tus wallpapers pixel art propios (.gif, .webp, .png, .webm, .mp4):
+  $CUSTOM_DIR
 EOF

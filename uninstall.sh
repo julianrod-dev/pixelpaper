@@ -2,11 +2,11 @@
 set -euo pipefail
 
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
-DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/living-worlds-wallpaper"
-APP_DESKTOP="$HOME/.local/share/applications/living-worlds-switcher.desktop"
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/living-worlds"
-SYSTEMD_UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/living-worlds-wallpaper.service"
-SKILL_DIR="$HOME/.gemini/config/skills/living-worlds-wallpaper"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/pixelpaper"
+APP_DESKTOP="${XDG_DATA_HOME:-$HOME/.local/share}/applications/pixelpaper-switcher.desktop"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/pixelpaper"
+SYSTEMD_UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/pixelpaper.service"
+SKILL_DIR="$HOME/.gemini/config/skills/pixelpaper"
 
 PURGE_CONFIG=false
 REMOVE_SKILL=false
@@ -26,8 +26,8 @@ while [[ $# -gt 0 ]]; do
 Uso: ./uninstall.sh [opciones]
 
 Opciones:
-  --purge-config   También elimina ~/.config/living-worlds
-  --remove-skill   También elimina ~/.gemini/config/skills/living-worlds-wallpaper
+  --purge-config   También elimina ~/.config/pixelpaper (incluyendo custom/)
+  --remove-skill   También elimina ~/.gemini/config/skills/pixelpaper
 EOF
       exit 0
       ;;
@@ -38,29 +38,29 @@ EOF
   esac
 done
 
-echo "[living-worlds] Deteniendo servicio / proceso..."
-if systemctl --user is-active --quiet living-worlds-wallpaper.service 2>/dev/null; then
-  systemctl --user stop living-worlds-wallpaper.service || true
+echo "[pixelpaper] Deteniendo servicio / proceso..."
+if systemctl --user is-active --quiet pixelpaper.service 2>/dev/null; then
+  systemctl --user stop pixelpaper.service || true
 fi
 if [[ -f "$SYSTEMD_UNIT" ]]; then
-  systemctl --user disable living-worlds-wallpaper.service 2>/dev/null || true
+  systemctl --user disable pixelpaper.service 2>/dev/null || true
   rm -f "$SYSTEMD_UNIT"
   systemctl --user daemon-reload 2>/dev/null || true
 fi
-pkill -f "living-worlds-wallpaper" 2>/dev/null || true
+pkill -f "$BIN_DIR/pixelpaper" 2>/dev/null || true
 
-echo "[living-worlds] Eliminando binarios, acceso directo y assets..."
-rm -f "$BIN_DIR/living-worlds-wallpaper" "$BIN_DIR/living-worlds-ctl" "$APP_DESKTOP"
+echo "[pixelpaper] Eliminando binarios, acceso directo y assets..."
+rm -f "$BIN_DIR/pixelpaper" "$BIN_DIR/pixelpaper-ctl" "$APP_DESKTOP"
 rm -rf "$DATA_DIR"
 
 if [[ "$PURGE_CONFIG" == true ]]; then
   rm -rf "$CONFIG_DIR"
 else
-  echo "[living-worlds] Configuración conservada en $CONFIG_DIR (usá --purge-config para borrarla)."
+  echo "[pixelpaper] Configuración y wallpapers custom conservados en $CONFIG_DIR (usá --purge-config para borrarlos)."
 fi
 
 if [[ "$REMOVE_SKILL" == true ]]; then
   rm -rf "$SKILL_DIR"
 fi
 
-echo "[living-worlds] Desinstalación completada."
+echo "[pixelpaper] Desinstalación completada."

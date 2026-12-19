@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=PixelPaper Switcher
+Comment=Switch animated pixel art wallpapers, WebGL shaders, time of day, and custom loops
+Exec=@BIN_DIR@/pixelpaper-ctl menu
+Icon=preferences-desktop-wallpaper
+Terminal=false
+Type=Application
+Categories=Settings;DesktopSettings;
+Keywords=wallpaper;pixelpaper;pixel art;mark ferrari;living worlds;shader;gif;fondo;

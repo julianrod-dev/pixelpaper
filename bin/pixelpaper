@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+"""
+PixelPaper — Native Wayland Animated Pixel Art Wallpaper Daemon
+Uses GTK4 + gtk4-layer-shell + WebKitGTK 6.0 + WebGL shaders to render:
+  - Mark Ferrari's Living Worlds (22 scenes with 24h day/night palette cycling)
+  - Classic CanvasCycle extra scenes (16 standalone 8-bit color-cycling scenes)
+  - User custom pixel art loops (.gif, .webp, .png/.apng, .jpg, .webm, .mp4)
+all through the same real-time GPU WebGL upscaling pipeline across all monitors.
+"""
+
+from ctypes import CDLL
+import os
+
+# Prefer OpenGL GSK renderer (avoids high CPU usage with GTK4 Vulkan + NVIDIA WebKit DMABUF)
+os.environ.setdefault("GDK_BACKEND", "wayland")
+os.environ.setdefault("GSK_RENDERER", "gl")
+
+# Must be loaded before libwayland-client / GTK4 initialization
+CDLL("libgtk4-layer-shell.so")
+
+import json
+import mimetypes
+import signal
+import sys
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gio", "2.0")
+gi.require_version("GLib", "2.0")
+gi.require_version("Gtk4LayerShell", "1.0")
+gi.require_version("WebKit", "6.0")
+
+from gi.repository import Gdk, Gio, GLib, Gtk, Gtk4LayerShell, WebKit
+
+DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "pixelpaper"
+APP_DIR = DATA_DIR / "app"
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "pixelpaper"
+CONFIG_PATH = CONFIG_DIR / "config.json"
+CUSTOM_DIR = CONFIG_DIR / "custom"
+
+INDEX_URI = "pixelpaper://app/index.html#managed"
+
+CUSTOM_EXTENSIONS = {".gif", ".webp", ".png", ".apng", ".jpg", ".jpeg", ".bmp", ".webm", ".mp4"}
+
+EXTRA_SCENE_IDS = [
+    ("harbor-night", "V15"),
+    ("fortress-dusk", "V02"),
+    ("water-city-fog", "V28"),
+    ("island-fires", "V01"),
+    ("swamp-cathedral", "V03"),
+    ("deep-swamp", "V10"),
+    ("magic-marsh-cave", "V27"),
+    ("ice-wind", "V17"),
+    ("mountain-storm", "V14"),
+    ("highland-ruins", "V04"),
+    ("rough-seas", "V07"),
+    ("forest-edge", "V09"),
+    ("approaching-storm", "V11AM"),
+    ("pond-ripples", "V13"),
+    ("seascape-fog", "V29FOG"),
+    ("desert-heatwave", "V25HEAT"),
+]
+
+DEFAULT_CONFIG = {
+    "scene": 14,
+    "calendar_mode": False,
+    "random_mode": False,
+    "random_delay": 10,
+    "random_scope": "all",
+    "sync_time": True,
+    "time": 12,
+    "time_mult": 1,
+    "stretch": "horizontal",
+    "fps": 30,
+    "speed": 1.0,
+    "blend_shift": True,
+    "audio_enabled": False,
+    "audio_volume": 0.5,
+    "transition_fade": True,
+    "shader": "soft",
+}
+
+
+def load_config() -> dict:
+    cfg = dict(DEFAULT_CONFIG)
+    try:
+        if CONFIG_PATH.exists():
+            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                cfg.update(data)
+    except Exception as exc:
+        print(f"[pixelpaper] Warning: failed to read {CONFIG_PATH}: {exc}", file=sys.stderr, flush=True)
+    return cfg
+
+
+def list_installed_extras() -> list[str]:
+    extra_dir = APP_DIR / "images/extra"
+    if not extra_dir.exists():
+        return []
+    out = []
+    for scene_id, filename in EXTRA_SCENE_IDS:
+        if (extra_dir / f"{filename}.js").exists():
+            out.append(f"extra:{scene_id}")
+    return out
+
+
+def list_custom_files() -> list[str]:
+    if not CUSTOM_DIR.exists():
+        return []
+    out = []
+    for p in sorted(CUSTOM_DIR.iterdir(), key=lambda x: x.name.lower()):
+        if p.is_file() and p.suffix.lower() in CUSTOM_EXTENSIONS:
+            out.append(f"custom:{p.name}")
+    return out
+
+
+def build_random_pool(scope: str) -> list[str]:
+    lw = [str(i) for i in range(22)]
+    extras = list_installed_extras()
+    custom = list_custom_files()
+    if scope == "living-worlds":
+        return lw
+    if scope == "extra":
+        return extras or lw
+    if scope == "custom":
+        return custom or lw
+    return lw + extras + custom
+
+
+def build_apply_js(cfg: dict, allow_audio: bool) -> str:
+    payload_obj = {
+        "scene": cfg.get("scene", 14),
+        "calendar_mode": bool(cfg.get("calendar_mode", False)),
+        "random_mode": bool(cfg.get("random_mode", False)),
+        "random_delay": float(cfg.get("random_delay", 10)),
+        "random_pool": build_random_pool(str(cfg.get("random_scope", "all"))),
+        "sync_time": bool(cfg.get("sync_time", True)),
+        "time": int(cfg.get("time", 12)),
+        "time_mult": int(cfg.get("time_mult", 1)),
+        "stretch": str(cfg.get("stretch", "horizontal")),
+        "fps": int(cfg.get("fps", 30)),
+        "speed": float(cfg.get("speed", 1.0)),
+        "blend_shift": bool(cfg.get("blend_shift", True)),
+        "audio_enabled": bool(cfg.get("audio_enabled", False)) and allow_audio,
+        "audio_volume": float(cfg.get("audio_volume", 0.5)),
+        "transition_fade": bool(cfg.get("transition_fade", True)),
+        "shader": str(cfg.get("shader", "soft")),
+    }
+    payload = json.dumps(payload_obj)
+    return (
+        "(function() {"
+        f"  var cfg = {payload};"
+        "  if (window.PixelPaperHost && window.PixelPaperHost.applyConfig) {"
+        "    window.PixelPaperHost.applyConfig(cfg);"
+        "  }"
+        "})();"
+    )
+
+
+def guess_mime(path: Path) -> str:
+    ext = path.suffix.lower()
+    overrides = {
+        ".js": "application/javascript",
+        ".json": "application/json",
+        ".html": "text/html",
+        ".css": "text/css",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
+        ".png": "image/png",
+        ".apng": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".mp3": "audio/mpeg",
+        ".ogg": "audio/ogg",
+        ".webm": "video/webm",
+        ".mp4": "video/mp4",
+    }
+    if ext in overrides:
+        return overrides[ext]
+    guessed, _ = mimetypes.guess_type(str(path))
+    return guessed or "application/octet-stream"
+
+
+class PixelPaperApp(Gtk.Application):
+    def __init__(self):
+        super().__init__(
+            application_id="dev.local.pixelpaper",
+            flags=Gio.ApplicationFlags.FLAGS_NONE,
+        )
+        self.windows: dict[Gdk.Monitor, dict] = {}
+        self.monitors_model = None
+        self.dir_monitor = None
+        self.custom_monitor = None
+        self.reload_timeout_id = 0
+        self.scheme_registered = False
+        self.config = load_config()
+
+    def _register_uri_scheme(self):
+        if self.scheme_registered:
+            return
+        ctx = WebKit.WebContext.get_default()
+        sm = ctx.get_security_manager()
+        sm.register_uri_scheme_as_secure("pixelpaper")
+        sm.register_uri_scheme_as_cors_enabled("pixelpaper")
+        ctx.register_uri_scheme("pixelpaper", self._handle_uri_scheme)
+        self.scheme_registered = True
+
+    def _handle_uri_scheme(self, request: WebKit.URISchemeRequest):
+        uri = request.get_uri()
+        parsed = urlparse(uri)
+        host = parsed.netloc
+        rel = unquote(parsed.path.lstrip("/"))
+
+        if host == "app":
+            base_dir = APP_DIR.resolve()
+        elif host == "custom":
+            base_dir = CUSTOM_DIR.resolve()
+        else:
+            request.finish_error(GLib.Error.new_literal(Gio.io_error_quark(), f"Unknown host: {host}", Gio.IOErrorEnum.NOT_FOUND))
+            return
+
+        target = (base_dir / rel).resolve()
+        try:
+            target.relative_to(base_dir)
+        except ValueError:
+            request.finish_error(GLib.Error.new_literal(Gio.io_error_quark(), "Forbidden path", Gio.IOErrorEnum.PERMISSION_DENIED))
+            return
+
+        if not target.is_file():
+            request.finish_error(GLib.Error.new_literal(Gio.io_error_quark(), f"Not found: {rel}", Gio.IOErrorEnum.NOT_FOUND))
+            return
+
+        try:
+            data = target.read_bytes()
+            stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data))
+            request.finish(stream, len(data), guess_mime(target))
+        except Exception as exc:
+            request.finish_error(GLib.Error.new_literal(Gio.io_error_quark(), str(exc), Gio.IOErrorEnum.FAILED))
+
+    def do_activate(self):
+        if not (APP_DIR / "index.html").exists():
+            print(f"[pixelpaper] Error: {APP_DIR / 'index.html'} not found", file=sys.stderr, flush=True)
+            self.quit()
+            return
+
+        if not self.windows:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            CUSTOM_DIR.mkdir(parents=True, exist_ok=True)
+            if not CONFIG_PATH.exists():
+                CONFIG_PATH.write_text(json.dumps(self.config, indent=2) + "\n", encoding="utf-8")
+
+            display = Gdk.Display.get_default()
+            if display is None:
+                print("[pixelpaper] Error: no Wayland/GDK display available", file=sys.stderr, flush=True)
+                self.quit()
+                return
+
+            self._register_uri_scheme()
+            self.monitors_model = display.get_monitors()
+            self.monitors_model.connect("items-changed", self._on_monitors_changed)
+            self._sync_monitors()
+            self._setup_watchers()
+            self._setup_signals()
+
+    def _setup_signals(self):
+        try:
+            gi.require_version("GLibUnix", "2.0")
+            from gi.repository import GLibUnix
+            add_sig = GLibUnix.signal_add
+        except Exception:
+            add_sig = GLib.unix_signal_add
+        add_sig(GLib.PRIORITY_DEFAULT, signal.SIGINT, self._on_quit_signal)
+        add_sig(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._on_quit_signal)
+        add_sig(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self._on_reload_signal)
+
+    def _on_quit_signal(self):
+        self.quit()
+        return GLib.SOURCE_REMOVE
+
+    def _on_reload_signal(self):
+        self._schedule_config_reload()
+        return GLib.SOURCE_CONTINUE
+
+    def _setup_watchers(self):
+        try:
+            gdir = Gio.File.new_for_path(str(CONFIG_DIR))
+            self.dir_monitor = gdir.monitor_directory(Gio.FileMonitorFlags.NONE, None)
+            self.dir_monitor.connect("changed", self._on_config_dir_changed)
+        except Exception as exc:
+            print(f"[pixelpaper] Warning: could not watch config dir: {exc}", file=sys.stderr, flush=True)
+
+        try:
+            cdir = Gio.File.new_for_path(str(CUSTOM_DIR))
+            self.custom_monitor = cdir.monitor_directory(Gio.FileMonitorFlags.NONE, None)
+            self.custom_monitor.connect("changed", self._on_custom_dir_changed)
+        except Exception as exc:
+            print(f"[pixelpaper] Warning: could not watch custom dir: {exc}", file=sys.stderr, flush=True)
+
+    def _on_config_dir_changed(self, _monitor, file_obj, _other_file, event_type):
+        if file_obj is None or file_obj.get_basename() != CONFIG_PATH.name:
+            return
+        if event_type in (
+            Gio.FileMonitorEvent.CHANGED,
+            Gio.FileMonitorEvent.CHANGES_DONE_HINT,
+            Gio.FileMonitorEvent.CREATED,
+            Gio.FileMonitorEvent.MOVED_IN,
+        ):
+            self._schedule_config_reload()
+
+    def _on_custom_dir_changed(self, _monitor, _file_obj, _other_file, event_type):
+        if event_type in (
+            Gio.FileMonitorEvent.CHANGES_DONE_HINT,
+            Gio.FileMonitorEvent.CREATED,
+            Gio.FileMonitorEvent.DELETED,
+            Gio.FileMonitorEvent.MOVED_IN,
+            Gio.FileMonitorEvent.MOVED_OUT,
+        ):
+            self._schedule_config_reload()
+
+    def _schedule_config_reload(self):
+        if self.reload_timeout_id:
+            GLib.source_remove(self.reload_timeout_id)
+        self.reload_timeout_id = GLib.timeout_add(150, self._reload_config)
+
+    def _reload_config(self):
+        self.reload_timeout_id = 0
+        self.config = load_config()
+        self._apply_config_to_all()
+        return GLib.SOURCE_REMOVE
+
+    def _on_monitors_changed(self, _model, _pos, _removed, _added):
+        self._sync_monitors()
+
+    def _sync_monitors(self):
+        current = []
+        n = self.monitors_model.get_n_items()
+        for i in range(n):
+            mon = self.monitors_model.get_item(i)
+            if mon is not None:
+                current.append(mon)
+
+        for mon in list(self.windows.keys()):
+            if mon not in current:
+                entry = self.windows.pop(mon)
+                entry["window"].destroy()
+
+        for idx, mon in enumerate(current):
+            if mon not in self.windows:
+                self._create_window_for_monitor(mon, is_primary=(idx == 0))
+
+        self._apply_config_to_all()
+
+    def _create_window_for_monitor(self, monitor: Gdk.Monitor, is_primary: bool):
+        win = Gtk.ApplicationWindow(application=self)
+        win.set_decorated(False)
+        win.set_can_focus(False)
+
+        Gtk4LayerShell.init_for_window(win)
+        Gtk4LayerShell.set_namespace(win, "pixelpaper")
+        Gtk4LayerShell.set_layer(win, Gtk4LayerShell.Layer.BACKGROUND)
+        Gtk4LayerShell.set_exclusive_zone(win, -1)
+        Gtk4LayerShell.set_keyboard_mode(win, Gtk4LayerShell.KeyboardMode.NONE)
+        Gtk4LayerShell.set_monitor(win, monitor)
+        for edge in (
+            Gtk4LayerShell.Edge.TOP,
+            Gtk4LayerShell.Edge.BOTTOM,
+            Gtk4LayerShell.Edge.LEFT,
+            Gtk4LayerShell.Edge.RIGHT,
+        ):
+            Gtk4LayerShell.set_anchor(win, edge, True)
+
+        webview = WebKit.WebView()
+        webview.set_can_focus(False)
+        webview.set_hexpand(True)
+        webview.set_vexpand(True)
+
+        black = Gdk.RGBA()
+        black.parse("#000000")
+        webview.set_background_color(black)
+
+        settings = webview.get_settings()
+        settings.set_media_playback_requires_user_gesture(False)
+        settings.set_enable_webgl(True)
+
+        entry = {
+            "window": win,
+            "webview": webview,
+            "loaded": False,
+            "is_primary": is_primary,
+        }
+        self.windows[monitor] = entry
+
+        webview.connect("load-changed", self._on_load_changed, monitor)
+        webview.load_uri(INDEX_URI)
+
+        win.set_child(webview)
+        win.present()
+
+    def _on_load_changed(self, webview, load_event, monitor):
+        if load_event == WebKit.LoadEvent.FINISHED:
+            entry = self.windows.get(monitor)
+            if entry is not None:
+                entry["loaded"] = True
+                self._apply_config_to_entry(entry)
+                GLib.timeout_add(300, self._reapply_resize, entry)
+
+    def _reapply_resize(self, entry):
+        if entry["loaded"]:
+            entry["webview"].evaluate_javascript(
+                "if (window.CC && window.CC.handleResize) { window.CC.handleResize(); }",
+                -1,
+                None,
+                None,
+                None,
+                None,
+            )
+        return GLib.SOURCE_REMOVE
+
+    def _apply_config_to_entry(self, entry):
+        if not entry["loaded"]:
+            return
+        js = build_apply_js(self.config, allow_audio=entry["is_primary"])
+        entry["webview"].evaluate_javascript(js, -1, None, None, None, None)
+
+    def _apply_config_to_all(self):
+        for idx, entry in enumerate(self.windows.values()):
+            entry["is_primary"] = idx == 0
+            self._apply_config_to_entry(entry)
+
+
+def main():
+    os.environ.setdefault("GDK_BACKEND", "wayland")
+    app = PixelPaperApp()
+    sys.exit(app.run(sys.argv))
+
+
+if __name__ == "__main__":
+    main()

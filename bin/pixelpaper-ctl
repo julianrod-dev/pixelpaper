@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""
+PixelPaper CLI & interactive dmenu switcher.
+Manages Living Worlds (22 scenes), CanvasCycle Extra (16 scenes), custom animated pixel art
+(.gif, .webp, .png/.apng, .jpg, .webm, .mp4), WebGL upscaling shaders, time of day, and framing.
+"""
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "pixelpaper"
+APP_DIR = DATA_DIR / "app"
+EXTRA_DIR = APP_DIR / "images/extra"
+AUDIO_DIR = APP_DIR / "audio"
+
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "pixelpaper"
+CONFIG_PATH = CONFIG_DIR / "config.json"
+CUSTOM_DIR = CONFIG_DIR / "custom"
+
+CUSTOM_EXTENSIONS = {".gif", ".webp", ".png", ".apng", ".jpg", ".jpeg", ".bmp", ".webm", ".mp4"}
+VALID_SHADERS = ("soft", "painterly", "xbr", "smooth", "pixelated")
+VALID_SCOPES = ("all", "living-worlds", "extra", "custom")
+
+LIVING_WORLDS_SCENES = [
+    (0, "January - Winter Forest - Clear"),
+    (1, "January - Winter Forest - Snow"),
+    (2, "February - Mountain Stream - Clear"),
+    (3, "February - Mountain Stream - Cloudy"),
+    (4, "March - Monolith Plains - Clear"),
+    (5, "April - Deep Forest - Clear"),
+    (6, "April - Deep Forest - Rain"),
+    (7, "May - Jungle Waterfall - Clear"),
+    (8, "May - Jungle Waterfall - Cloudy"),
+    (9, "May - Jungle Waterfall - Rain"),
+    (10, "June - Crystal Caves - Clear"),
+    (11, "July - Desert - Clear"),
+    (12, "July - Desert - Cloudy"),
+    (13, "August - Aquarius (Coral Reef) - Clear"),
+    (14, "September - Seascape - Clear"),
+    (15, "September - Seascape - Cloudy"),
+    (16, "Early October - Haunted Ruins - Clear"),
+    (17, "Late October - Haunted Ruins - Clear"),
+    (18, "Late October - Haunted Ruins - Rain"),
+    (19, "November - Mirror Pond - Clear"),
+    (20, "November - Mirror Pond - Rain"),
+    (21, "December - Winter Manor - Clear"),
+]
+
+EXTRA_SCENES = [
+    ("harbor-night", "V15", "Harbor Town - Night"),
+    ("fortress-dusk", "V02", "Mountain Fortress - Dusk"),
+    ("water-city-fog", "V28", "Water City Gates - Fog"),
+    ("island-fires", "V01", "Island Fires - Dusk"),
+    ("swamp-cathedral", "V03", "Swamp Cathedral - Day"),
+    ("deep-swamp", "V10", "Deep Swamp - Day"),
+    ("magic-marsh-cave", "V27", "Magic Marsh Cave - Night"),
+    ("ice-wind", "V17", "Ice Wind - Day"),
+    ("mountain-storm", "V14", "Mountain Storm - Day"),
+    ("highland-ruins", "V04", "Highland Ruins - Rain"),
+    ("rough-seas", "V07", "Rough Seas - Day"),
+    ("forest-edge", "V09", "Forest Edge - Day"),
+    ("approaching-storm", "V11AM", "Approaching Storm - Day"),
+    ("pond-ripples", "V13", "Pond Ripples - Dawn"),
+    ("seascape-fog", "V29FOG", "Seascape - Fog"),
+    ("desert-heatwave", "V25HEAT", "Desert Heat Wave - Day"),
+]
+
+DEFAULT_CONFIG = {
+    "scene": 14,
+    "calendar_mode": False,
+    "random_mode": False,
+    "random_delay": 10,
+    "random_scope": "all",
+    "sync_time": True,
+    "time": 12,
+    "time_mult": 1,
+    "stretch": "horizontal",
+    "fps": 30,
+    "speed": 1.0,
+    "blend_shift": True,
+    "audio_enabled": False,
+    "audio_volume": 0.5,
+    "transition_fade": True,
+    "shader": "soft",
+}
+
+
+def load_config() -> dict:
+    cfg = dict(DEFAULT_CONFIG)
+    if CONFIG_PATH.exists():
+        cfg.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+    return cfg
+
+
+def save_config(cfg: dict):
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(CONFIG_PATH)
+
+
+def list_custom_files() -> list[str]:
+    if not CUSTOM_DIR.exists():
+        return []
+    return [
+        p.name
+        for p in sorted(CUSTOM_DIR.iterdir(), key=lambda x: x.name.lower())
+        if p.is_file() and p.suffix.lower() in CUSTOM_EXTENSIONS
+    ]
+
+
+def is_extra_installed(code: str) -> bool:
+    return (EXTRA_DIR / f"{code}.js").exists()
+
+
+def fetch_extras() -> int:
+    EXTRA_DIR.mkdir(parents=True, exist_ok=True)
+    base_url = "http://www.effectgames.com/demos/canvascycle/images"
+    ok = 0
+    for scene_id, code, title in EXTRA_SCENES:
+        dest = EXTRA_DIR / f"{code}.js"
+        if dest.exists() and dest.stat().st_size > 1000:
+            ok += 1
+            continue
+        url = f"{base_url}/{code}.LBM.json"
+        print(f"[pixelpaper] Descargando {title} ({code})...", flush=True)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "PixelPaper/1.0"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                raw = resp.read().decode("utf-8")
+            dest.write_text(f"window.__PP_EXTRA_SCENE = {raw};\n", encoding="utf-8")
+            ok += 1
+        except Exception as exc:
+            print(f"[pixelpaper] Error descargando {code}: {exc}", file=sys.stderr, flush=True)
+    print(f"[pixelpaper] Escenas CanvasCycle disponibles: {ok}/{len(EXTRA_SCENES)}")
+    return 0 if ok > 0 else 1
+
+
+def detect_dmenu_cmd(prompt: str) -> list[str] | None:
+    custom = os.environ.get("PIXELPAPER_DMENU_CMD", os.environ.get("LW_DMENU_CMD", "")).strip()
+    if custom:
+        return [arg.replace("{prompt}", prompt) for arg in shlex.split(custom)]
+
+    candidates = [
+        ("noctalia", ["noctalia", "dmenu", "--prompt", prompt]),
+        ("rofi", ["rofi", "-dmenu", "-i", "-p", prompt]),
+        ("fuzzel", ["fuzzel", "--dmenu", "--prompt", f"{prompt}: "]),
+        ("wofi", ["wofi", "--dmenu", "--prompt", prompt]),
+        ("tofi", ["tofi", "--prompt-text", f"{prompt}: "]),
+        ("dmenu", ["dmenu", "-i", "-p", prompt]),
+    ]
+    for binary, cmd in candidates:
+        if shutil.which(binary):
+            return cmd
+    return None
+
+
+def dmenu(prompt: str, options: list[str]) -> str | None:
+    cmd = detect_dmenu_cmd(prompt)
+    if not cmd:
+        print(
+            "Error: no se encontró ningún lanzador dmenu (noctalia, rofi, fuzzel, wofi, tofi o dmenu).\n"
+            "Definí PIXELPAPER_DMENU_CMD o usá la CLI (pixelpaper-ctl --help).",
+            file=sys.stderr,
+        )
+        return None
+
+    proc = subprocess.run(
+        cmd,
+        input="\n".join(options),
+        text=True,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        return None
+    choice = proc.stdout.strip()
+    return choice if choice else None
+
+
+def resolve_scene_query(query: str):
+    q = query.strip()
+    ql = q.lower()
+
+    # Exact prefixes
+    if ql.startswith("custom:"):
+        fname = q[7:]
+        if (CUSTOM_DIR / fname).is_file():
+            return f"custom:{fname}", fname
+        for c in list_custom_files():
+            if fname.lower() in c.lower():
+                return f"custom:{c}", c
+        return None, None
+
+    if ql.startswith("extra:"):
+        key = ql[6:]
+        for sid, code, title in EXTRA_SCENES:
+            if key in (sid.lower(), code.lower()) or key in title.lower():
+                return f"extra:{sid}", title
+        return None, None
+
+    # Numeric Living Worlds ID
+    if ql.isdigit():
+        n = int(ql)
+        if 0 <= n < len(LIVING_WORLDS_SCENES):
+            return n, LIVING_WORLDS_SCENES[n][1]
+
+    # Search Living Worlds
+    for idx, title in LIVING_WORLDS_SCENES:
+        if ql in title.lower():
+            return idx, title
+
+    # Search CanvasCycle Extra
+    for sid, code, title in EXTRA_SCENES:
+        if ql in sid.lower() or ql == code.lower() or ql in title.lower():
+            return f"extra:{sid}", title
+
+    # Search Custom files
+    for fname in list_custom_files():
+        if ql in fname.lower():
+            return f"custom:{fname}", fname
+
+    return None, None
+
+
+def run_menu():
+    cfg = load_config()
+    cur_scene = str(cfg.get("scene", 14))
+    mode_label = (
+        "Calendar"
+        if cfg["calendar_mode"]
+        else (f"Random ({cfg.get('random_scope', 'all')})" if cfg["random_mode"] else cur_scene)
+    )
+    time_label = (
+        f"Hora real ({cfg['time_mult']}x)"
+        if cfg["sync_time"]
+        else f"Hora fija ({cfg['time']:02d}:00)"
+    )
+    sound_label = "Activado" if cfg["audio_enabled"] else "Desactivado"
+
+    items = [
+        f"★ Modo Calendario (Living Worlds por mes){' [activo]' if cfg['calendar_mode'] else ''}",
+        f"✦ Modo Aleatorio [{cfg.get('random_scope', 'all')}, {cfg['random_delay']}m]{' [activo]' if cfg['random_mode'] and not cfg['calendar_mode'] else ''}",
+        f"☀ Hora del día [{time_label}]",
+        f"▣ Escala / Encuadre [{cfg['stretch']}]",
+        f"◈ Filtro WebGL [{cfg['shader']}]",
+        f"♪ Sonido ambiente [{sound_label}]",
+    ]
+
+    customs = list_custom_files()
+    if customs:
+        items.append("────────── Mis Wallpapers Custom ──────────")
+        for fname in customs:
+            key = f"custom:{fname}"
+            active = not cfg["calendar_mode"] and not cfg["random_mode"] and cur_scene == key
+            items.append(f"custom:{fname}{' [activo]' if active else ''}")
+
+    installed_extras = [(sid, code, title) for sid, code, title in EXTRA_SCENES if is_extra_installed(code)]
+    if installed_extras:
+        items.append("────────── CanvasCycle Clásicos (16) ──────────")
+        for sid, _code, title in installed_extras:
+            key = f"extra:{sid}"
+            active = not cfg["calendar_mode"] and not cfg["random_mode"] and cur_scene == key
+            items.append(f"extra:{sid} — {title}{' [activo]' if active else ''}")
+
+    items.append("────────── Living Worlds (22, ciclo 24h) ──────────")
+    for idx, title in LIVING_WORLDS_SCENES:
+        active = not cfg["calendar_mode"] and not cfg["random_mode"] and cur_scene == str(idx)
+        items.append(f"{idx:02d}: {title}{' [activo]' if active else ''}")
+
+    choice = dmenu(f"PixelPaper ({mode_label})", items)
+    if not choice or choice.startswith("──"):
+        return
+
+    clean = choice.replace(" [activo]", "")
+
+    if clean.startswith("★ Modo Calendario"):
+        cfg["calendar_mode"] = True
+        cfg["random_mode"] = False
+        save_config(cfg)
+    elif clean.startswith("✦ Modo Aleatorio"):
+        r_choice = dmenu(
+            "Rotación aleatoria",
+            [
+                "all — Todos los paisajes y custom",
+                "living-worlds — Solo Living Worlds (22)",
+                "extra — Solo CanvasCycle Clásicos",
+                "custom — Solo Mis Wallpapers Custom",
+            ],
+        )
+        if not r_choice:
+            return
+        cfg["calendar_mode"] = False
+        cfg["random_mode"] = True
+        cfg["random_scope"] = r_choice.split(" ")[0]
+        save_config(cfg)
+    elif clean.startswith("☀ Hora del día"):
+        t_choice = dmenu(
+            "Hora del día (Living Worlds)",
+            [
+                "Hora real (1x)",
+                "Ciclo acelerado (60x)",
+                "Ciclo rápido (240x)",
+                "Amanecer (06:00)",
+                "Mañana (09:00)",
+                "Mediodía (12:00)",
+                "Atardecer (18:00)",
+                "Crepúsculo (20:00)",
+                "Noche (23:00)",
+            ],
+        )
+        if not t_choice:
+            return
+        if t_choice.startswith("Hora real"):
+            cfg["sync_time"] = True
+            cfg["time_mult"] = 1
+        elif "(60x)" in t_choice:
+            cfg["sync_time"] = True
+            cfg["time_mult"] = 60
+        elif "(240x)" in t_choice:
+            cfg["sync_time"] = True
+            cfg["time_mult"] = 240
+        else:
+            hour = int(t_choice.split("(")[1].split(":")[0])
+            cfg["sync_time"] = False
+            cfg["time"] = hour
+        save_config(cfg)
+    elif clean.startswith("▣ Escala"):
+        s_choice = dmenu(
+            "Escala / Encuadre",
+            [
+                "horizontal — Cubrir pantalla sin deformar (recomendado)",
+                "fill — Estirar a pantalla completa",
+                "vertical — Encajar completo con bordes si difiere aspecto",
+                "none — Tamaño pixel nativo 1:1",
+            ],
+        )
+        if not s_choice:
+            return
+        cfg["stretch"] = s_choice.split(" ")[0]
+        save_config(cfg)
+    elif clean.startswith("◈ Filtro WebGL"):
+        sh_choice = dmenu(
+            "Filtro de reescalado (WebGL)",
+            [
+                "soft — Pictórico suave (de-dither + xBR-lv2)",
+                "painterly — Pictórico nítido (de-dither + xBR-lv2 + detalle)",
+                "xbr — xBR-lv2 puro (bordes reconstruidos)",
+                "smooth — Catmull-Rom + de-dither (suave natural)",
+                "pixelated — Pixel art original sin filtro",
+            ],
+        )
+        if not sh_choice:
+            return
+        cfg["shader"] = sh_choice.split(" ")[0]
+        save_config(cfg)
+    elif clean.startswith("♪ Sonido"):
+        cfg["audio_enabled"] = not cfg["audio_enabled"]
+        save_config(cfg)
+    elif clean.startswith("custom:"):
+        cfg["calendar_mode"] = False
+        cfg["random_mode"] = False
+        cfg["scene"] = clean
+        save_config(cfg)
+    elif clean.startswith("extra:"):
+        sid = clean.split(" — ")[0]
+        cfg["calendar_mode"] = False
+        cfg["random_mode"] = False
+        cfg["scene"] = sid
+        save_config(cfg)
+    elif ":" in clean:
+        idx = int(clean.split(":")[0])
+        cfg["calendar_mode"] = False
+        cfg["random_mode"] = False
+        cfg["scene"] = idx
+        save_config(cfg)
+
+
+def print_help():
+    print(
+        """Uso: pixelpaper-ctl [comando] [argumentos]
+
+Comandos:
+  menu                                               Abre el selector interactivo (dmenu)
+  list                                               Lista todas las escenas (Living Worlds, Extra y Custom)
+  scene <0-21|extra:id|custom:archivo|texto>         Selecciona una escena por ID, nombre o texto
+  add <ruta-archivo> [--no-select]                   Importa un GIF/WebP/PNG/WebM/MP4 a custom/ y lo activa
+  remove <nombre-archivo>                            Elimina un archivo de custom/
+  fetch-extras                                       Descarga las 16 escenas clásicas de CanvasCycle
+  shader <soft|painterly|xbr|smooth|pixelated>       Cambia el filtro WebGL en vivo
+  mode <calendar|random|fixed> [min] [scope]         Modo de selección (scope: all|living-worlds|extra|custom)
+  time <sync|fast|0-24> [mult]                       Control de hora del día (Living Worlds)
+  stretch <horizontal|fill|vertical|none>            Cambia el encuadre
+  fps <5-60>                                         Ajusta los FPS objetivo
+  speed <0.1-4.0>                                    Ajusta la velocidad de animación
+  audio <on|off>                                     Activa o desactiva el sonido ambiente
+  status                                             Muestra la configuración actual
+"""
+    )
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] == "menu":
+        run_menu()
+        return
+
+    cmd = args[0]
+    cfg = load_config()
+
+    if cmd in ("-h", "--help", "help"):
+        print_help()
+    elif cmd == "list":
+        print("=== Living Worlds (22 paisajes, ciclo 24h) ===")
+        for idx, title in LIVING_WORLDS_SCENES:
+            print(f"  {idx:02d}: {title}")
+        print("\n=== CanvasCycle Extra (16 escenas clásicas) ===")
+        for sid, code, title in EXTRA_SCENES:
+            mark = "✓" if is_extra_installed(code) else "✗ (ejecutá fetch-extras)"
+            print(f"  extra:{sid:<18} {title:<28} [{mark}]")
+        print(f"\n=== Custom ({CUSTOM_DIR}) ===")
+        customs = list_custom_files()
+        if not customs:
+            print("  (vacío — agregá un GIF/WebP/PNG/WebM con `pixelpaper-ctl add <archivo>`)")
+        else:
+            for fname in customs:
+                print(f"  custom:{fname}")
+    elif cmd == "status":
+        print(json.dumps(cfg, indent=2))
+    elif cmd == "fetch-extras":
+        sys.exit(fetch_extras())
+    elif cmd == "add" and len(args) >= 2:
+        src = Path(args[1]).expanduser().resolve()
+        select = "--no-select" not in args[2:]
+        if not src.is_file():
+            print(f"Archivo no encontrado: {src}", file=sys.stderr)
+            sys.exit(1)
+        if src.suffix.lower() not in CUSTOM_EXTENSIONS:
+            print(f"Extensión no soportada: {src.suffix} (válidas: {', '.join(sorted(CUSTOM_EXTENSIONS))})", file=sys.stderr)
+            sys.exit(1)
+        CUSTOM_DIR.mkdir(parents=True, exist_ok=True)
+        dest = CUSTOM_DIR / src.name
+        if src != dest:
+            shutil.copy2(src, dest)
+        print(f"Importado en: {dest}")
+        if select:
+            cfg["calendar_mode"] = False
+            cfg["random_mode"] = False
+            cfg["scene"] = f"custom:{dest.name}"
+            save_config(cfg)
+            print(f"Wallpaper activo: custom:{dest.name}")
+    elif cmd == "remove" and len(args) >= 2:
+        fname = args[1].replace("custom:", "", 1)
+        target = CUSTOM_DIR / fname
+        if not target.is_file():
+            print(f"No encontrado en custom/: {fname}", file=sys.stderr)
+            sys.exit(1)
+        target.unlink()
+        print(f"Eliminado: {target}")
+    elif cmd == "scene" and len(args) >= 2:
+        q = " ".join(args[1:])
+        key, label = resolve_scene_query(q)
+        if key is None:
+            print(f"Escena no encontrada: {q}", file=sys.stderr)
+            sys.exit(1)
+        if isinstance(key, str) and key.startswith("extra:"):
+            sid = key[6:]
+            code = next((c for s, c, _ in EXTRA_SCENES if s == sid), None)
+            if code and not is_extra_installed(code):
+                print(f"La escena {key} aún no está descargada. Ejecutá: pixelpaper-ctl fetch-extras", file=sys.stderr)
+                sys.exit(1)
+        cfg["calendar_mode"] = False
+        cfg["random_mode"] = False
+        cfg["scene"] = key
+        save_config(cfg)
+        print(f"Wallpaper activo: {label} ({key})")
+    elif cmd == "mode" and len(args) >= 2:
+        m = args[1].lower()
+        if m == "calendar":
+            cfg["calendar_mode"] = True
+            cfg["random_mode"] = False
+        elif m == "random":
+            cfg["calendar_mode"] = False
+            cfg["random_mode"] = True
+            for extra_arg in args[2:]:
+                if extra_arg.lower() in VALID_SCOPES:
+                    cfg["random_scope"] = extra_arg.lower()
+                else:
+                    cfg["random_delay"] = float(extra_arg)
+        elif m == "fixed":
+            cfg["calendar_mode"] = False
+            cfg["random_mode"] = False
+        else:
+            print("Modos válidos: calendar, random, fixed", file=sys.stderr)
+            sys.exit(1)
+        save_config(cfg)
+    elif cmd == "time" and len(args) >= 2:
+        t = args[1].lower()
+        if t == "sync":
+            cfg["sync_time"] = True
+            cfg["time_mult"] = 1
+        elif t == "fast":
+            cfg["sync_time"] = True
+            cfg["time_mult"] = int(args[2]) if len(args) >= 3 else 60
+        elif t.isdigit() and 0 <= int(t) <= 24:
+            cfg["sync_time"] = False
+            cfg["time"] = int(t)
+        else:
+            print("Valores válidos: sync, fast [mult], o una hora 0-24", file=sys.stderr)
+            sys.exit(1)
+        save_config(cfg)
+    elif cmd == "stretch" and len(args) >= 2:
+        s = args[1].lower()
+        if s not in ("horizontal", "fill", "vertical", "none"):
+            print("Valores válidos: horizontal, fill, vertical, none", file=sys.stderr)
+            sys.exit(1)
+        cfg["stretch"] = s
+        save_config(cfg)
+    elif cmd == "shader" and len(args) >= 2:
+        sh = args[1].lower()
+        if sh not in VALID_SHADERS:
+            print(f"Valores válidos: {', '.join(VALID_SHADERS)}", file=sys.stderr)
+            sys.exit(1)
+        cfg["shader"] = sh
+        save_config(cfg)
+    elif cmd == "fps" and len(args) >= 2:
+        cfg["fps"] = max(5, min(60, int(args[1])))
+        save_config(cfg)
+    elif cmd == "speed" and len(args) >= 2:
+        cfg["speed"] = max(0.1, min(4.0, float(args[1])))
+        save_config(cfg)
+    elif cmd == "audio" and len(args) >= 2:
+        cfg["audio_enabled"] = args[1].lower() in ("on", "true", "1", "yes")
+        save_config(cfg)
+    else:
+        print_help()
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
