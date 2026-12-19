@@ -322,6 +322,7 @@
     if (window.CC) {
       window.CC.stop();
       window.CC.stopSceneAudio();
+      window.CC.bmp = null;
       window.CC.sceneIdx = -1;
       window.CC.extraSceneId = null;
       window.CC.activeExtraScene = null;

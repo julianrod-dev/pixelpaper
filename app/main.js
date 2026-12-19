@@ -327,7 +327,7 @@ var CanvasCycle = {
 		this.activeExtraScene = null;
 		this.sceneIdx = newSceneIdx;
 		
-		if (ua.mobile || !this.settings.transitionFade || !this.bmp) {
+		if (ua.mobile || !this.settings.transitionFade || !this.bmp || !this.inGame) {
 			// no transitions on mobile devices or first load, just switch as fast as possible
 			this.inGame = false;
 
@@ -384,7 +384,7 @@ var CanvasCycle = {
 		this.extraSceneId = extra.id;
 		this.activeExtraScene = extra;
 
-		if (ua.mobile || !this.settings.transitionFade || !this.bmp) {
+		if (ua.mobile || !this.settings.transitionFade || !this.bmp || !this.inGame) {
 			this.inGame = false;
 			CanvasCycle.globalBrightness = 1.0;
 			CanvasCycle.loadExtraScene(extra);
