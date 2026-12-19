@@ -98,6 +98,24 @@ cd pixelpaper
 ./install.sh --no-start              # Instala sin lanzar el daemon
 ```
 
+### Asegurar `~/.local/bin` en tu `$PATH`
+Si al ejecutar `pixelpaper-ctl` te aparece `command not found`, agregá `~/.local/bin` a tu `$PATH`:
+
+- **Zsh (`~/.zshrc`):**
+  ```bash
+  echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+  source ~/.zshrc
+  ```
+- **Bash (`~/.bashrc`):**
+  ```bash
+  echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+  source ~/.bashrc
+  ```
+- **Fish:**
+  ```fish
+  fish_add_path ~/.local/bin
+  ```
+
 ---
 
 ## Autoarranque y compositores
