@@ -181,10 +181,11 @@ pixelpaper-ctl mode random 15 custom        # Rota solo entre tus archivos en cu
 pixelpaper-ctl mode random 10 extra         # Rota solo entre los 16 clásicos de CanvasCycle
 pixelpaper-ctl mode fixed                   # Mantiene el wallpaper actual
 
-# Hora del día (para Living Worlds)
+# Hora del día (aplica a Living Worlds con paletas 24 h y por shader WebGL a extras/custom)
 pixelpaper-ctl time sync                    # Hora real (1x)
 pixelpaper-ctl time fast 60                 # Ciclo acelerado (60x)
 pixelpaper-ctl time 18                      # Fijar hora (0–24)
+pixelpaper-ctl tint on|off                  # Activar/desactivar tinte día/noche en extras y GIFs custom
 
 # Encuadre, FPS, velocidad y audio
 pixelpaper-ctl stretch horizontal           # Cubrir pantalla sin deformar (cover)

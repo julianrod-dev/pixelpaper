@@ -80,6 +80,7 @@ DEFAULT_CONFIG = {
     "sync_time": True,
     "time": 12,
     "time_mult": 1,
+    "time_tint": True,
     "stretch": "horizontal",
     "fps": 30,
     "speed": 1.0,
@@ -242,11 +243,13 @@ def run_menu():
         else f"Hora fija ({cfg['time']:02d}:00)"
     )
     sound_label = "Activado" if cfg["audio_enabled"] else "Desactivado"
+    tint_label = "Activado" if cfg.get("time_tint", True) else "Desactivado"
 
     items = [
         f"★ Modo Calendario (Living Worlds por mes){' [activo]' if cfg['calendar_mode'] else ''}",
         f"✦ Modo Aleatorio [{cfg.get('random_scope', 'all')}, {cfg['random_delay']}m]{' [activo]' if cfg['random_mode'] and not cfg['calendar_mode'] else ''}",
         f"☀ Hora del día [{time_label}]",
+        f"☾ Tinte día/noche en extras/GIFs [{tint_label}]",
         f"▣ Escala / Encuadre [{cfg['stretch']}]",
         f"◈ Filtro WebGL [{cfg['shader']}]",
         f"♪ Sonido ambiente [{sound_label}]",
@@ -330,6 +333,9 @@ def run_menu():
             cfg["sync_time"] = False
             cfg["time"] = hour
         save_config(cfg)
+    elif clean.startswith("☾ Tinte día/noche"):
+        cfg["time_tint"] = not cfg.get("time_tint", True)
+        save_config(cfg)
     elif clean.startswith("▣ Escala"):
         s_choice = dmenu(
             "Escala / Encuadre",
@@ -394,7 +400,8 @@ Comandos:
   fetch-extras                                       Descarga las 16 escenas clásicas de CanvasCycle
   shader <soft|painterly|xbr|smooth|pixelated>       Cambia el filtro WebGL en vivo
   mode <calendar|random|fixed> [min] [scope]         Modo de selección (scope: all|living-worlds|extra|custom)
-  time <sync|fast|0-24> [mult]                       Control de hora del día (Living Worlds)
+  time <sync|fast|0-24> [mult]                       Control de hora del día (todas las fuentes)
+  tint <on|off>                                      Activa/desactiva tinte día/noche WebGL en extras y custom
   stretch <horizontal|fill|vertical|none>            Cambia el encuadre
   fps <5-60>                                         Ajusta los FPS objetivo
   speed <0.1-4.0>                                    Ajusta la velocidad de animación
@@ -536,6 +543,9 @@ def main():
         save_config(cfg)
     elif cmd == "audio" and len(args) >= 2:
         cfg["audio_enabled"] = args[1].lower() in ("on", "true", "1", "yes")
+        save_config(cfg)
+    elif cmd == "tint" and len(args) >= 2:
+        cfg["time_tint"] = args[1].lower() in ("on", "true", "1", "yes")
         save_config(cfg)
     else:
         print_help()

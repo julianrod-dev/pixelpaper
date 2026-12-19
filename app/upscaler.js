@@ -22,8 +22,7 @@
     "}"
   ].join("\n");
 
-  // Pass 1: Pattern-aware edge-preserving de-dither (smooths 8-bit checkerboard & 1px stipple
-  // without blurring real edges or silhouettes).
+  // Pass 1: Pattern-aware edge-preserving de-dither
   var FRAG_DEDITHER = [
     "precision highp float;",
     "uniform sampler2D u_tex;",
@@ -63,7 +62,6 @@
     "  vec3 nn = s( 0.0, -2.0);",
     "  vec3 ss = s( 0.0,  2.0);",
     "",
-    "  // 1) Checkerboard dither detection",
     "  float diagSim = 0.25 * (cdist(c, nw) + cdist(c, ne) + cdist(c, sw) + cdist(c, se));",
     "  vec3 cardAvg = 0.25 * (n + so + w + e);",
     "  float cardSpread = 0.25 * (cdist(n, cardAvg) + cdist(so, cardAvg) + cdist(w, cardAvg) + cdist(e, cardAvg));",
@@ -73,7 +71,6 @@
     "                 * smoothstep(0.02, 0.08, cCardDiff)",
     "                 * (1.0 - smoothstep(0.28, 0.55, cCardDiff));",
     "",
-    "  // 2) Horizontal 1px alternating dither detection (W ~= E, C ~= WW or EE)",
     "  float hPair = cdist(w, e);",
     "  float hAlt  = min(cdist(c, ww), cdist(c, ee));",
     "  vec3 hAvg = 0.5 * (w + e);",
@@ -83,7 +80,6 @@
     "                * smoothstep(0.02, 0.08, hDiff)",
     "                * (1.0 - smoothstep(0.25, 0.50, hDiff));",
     "",
-    "  // 3) Vertical 1px alternating dither detection (N ~= S, C ~= NN or SS)",
     "  float vPair = cdist(n, so);",
     "  float vAlt  = min(cdist(c, nn), cdist(c, ss));",
     "  vec3 vAvg = 0.5 * (n + so);",
@@ -93,7 +89,6 @@
     "                * smoothstep(0.02, 0.08, vDiff)",
     "                * (1.0 - smoothstep(0.25, 0.50, vDiff));",
     "",
-    "  // 4) Gentle bilateral smoothing for very subtle low-contrast stipple gradients",
     "  float wSum = 1.0;",
     "  vec3 bSum = c;",
     "  float bwN = 1.0 - smoothstep(0.02, 0.10, cdist(c, n));  bSum += n  * bwN * 0.35; wSum += bwN * 0.35;",
@@ -111,15 +106,29 @@
     "}"
   ].join("\n");
 
-  // Pass 2: Painterly Hyllian xBR-lv2 (smooth anti-aliased edge-directed reconstruction)
-  // + hybrid gradient smoothing + optional subtle painterly sharpening.
+  // Pass 2: Hyllian xBR-lv2 / Catmull-Rom / Pixelated + optional 24h atmospheric time-of-day grading
   var FRAG_XBR = [
     "precision highp float;",
     "uniform sampler2D u_tex;",
     "uniform vec2 u_texSize;",
     "uniform vec2 u_outSize;",
-    "uniform int u_mode;", // 1 = painterly, 2 = xbr, 3 = soft, 4 = smooth
+    "uniform int u_mode;", // 0 = pixelated, 1 = painterly, 2 = xbr, 3 = soft, 4 = smooth
+    "uniform vec3 u_todGain;",
+    "uniform vec3 u_todShadow;",
+    "uniform float u_todSat;",
+    "uniform float u_todStrength;",
     "varying vec2 v_uv;",
+    "",
+    "vec3 applyTimeOfDay(vec3 col) {",
+    "  if (u_todStrength <= 0.001) return col;",
+    "  float luma = dot(col, vec3(0.299, 0.587, 0.114));",
+    "  vec3 satCol = mix(vec3(luma), col, u_todSat);",
+    "  // Keep bright highlights, lanterns, water reflections & fire luminous at night",
+    "  float hiMask = smoothstep(0.66, 0.98, luma);",
+    "  vec3 effGain = mix(u_todGain, mix(u_todGain, vec3(1.0), 0.58), hiMask);",
+    "  vec3 graded = satCol * effGain + u_todShadow * (1.0 - luma);",
+    "  return clamp(mix(col, graded, u_todStrength), 0.0, 1.0);",
+    "}",
     "",
     "float df(vec3 A, vec3 B) {",
     "  vec3 d = A - B;",
@@ -174,7 +183,6 @@
     "  return vec4(px, mask);",
     "}",
     "",
-    "// Catmull-Rom cubic interpolation for smooth painted gradients",
     "vec3 sampleCatmullRom(vec2 uv, vec2 texSize) {",
     "  vec2 pos = uv * texSize - 0.5;",
     "  vec2 f = fract(pos);",
@@ -203,8 +211,16 @@
     "}",
     "",
     "void main() {",
+    "  if (u_mode == 0) {",
+    "    vec2 inv0 = 1.0 / u_texSize;",
+    "    vec2 idx0 = floor(v_uv * u_texSize);",
+    "    vec3 pCol = texture2D(u_tex, (idx0 + 0.5) * inv0).rgb;",
+    "    gl_FragColor = vec4(applyTimeOfDay(pCol), 1.0);",
+    "    return;",
+    "  }",
+    "",
     "  if (u_mode == 4) {",
-    "    gl_FragColor = vec4(sampleCatmullRom(v_uv, u_texSize), 1.0);",
+    "    gl_FragColor = vec4(applyTimeOfDay(sampleCatmullRom(v_uv, u_texSize)), 1.0);",
     "    return;",
     "  }",
     "",
@@ -213,11 +229,9 @@
     "  vec2 baseIdx = floor(tc);",
     "  vec2 p = fract(tc) - 0.5;",
     "",
-    "  // Scale-aware anti-aliasing width in texel space",
     "  vec2 scale = max(u_outSize / u_texSize, vec2(1.0));",
     "  float aa = (u_mode == 2) ? (0.45 / min(scale.x, scale.y)) : (0.75 / min(scale.x, scale.y));",
     "",
-    "  // 5x5 neighborhood",
     "  vec3 A1 = sampleTexel(baseIdx, vec2(-1.0, -2.0), invSize);",
     "  vec3 B1 = sampleTexel(baseIdx, vec2( 0.0, -2.0), invSize);",
     "  vec3 C1 = sampleTexel(baseIdx, vec2( 1.0, -2.0), invSize);",
@@ -249,7 +263,6 @@
     "  vec4 cTR = evalCorner(vec2( p.x, -p.y), aa, E, F, B, C, H, D, I, A, F4, C4, B1, C1);",
     "  vec4 cTL = evalCorner(vec2(-p.x, -p.y), aa, E, D, B, A, H, F, G, C, D0, A0, B1, A1);",
     "",
-    "  // Combine corner contributions cleanly",
     "  vec3 xbrCol = E;",
     "  float maxMask = 0.0;",
     "  if (cBR.a > maxMask) { xbrCol = mix(E, cBR.rgb, cBR.a); maxMask = cBR.a; }",
@@ -258,14 +271,11 @@
     "  if (cTL.a > maxMask) { xbrCol = mix(E, cTL.rgb, cTL.a); maxMask = cTL.a; }",
     "",
     "  if (u_mode == 2) {",
-    "    gl_FragColor = vec4(xbrCol, 1.0);",
+    "    gl_FragColor = vec4(applyTimeOfDay(xbrCol), 1.0);",
     "    return;",
     "  }",
     "",
-    "  // Hybrid painterly: smoothly blend low-contrast interior gradients with Catmull-Rom,",
-    "  // while keeping xBR's crisp reconstructed diagonal/curved edges and fine highlights!",
     "  vec3 smoothCol = sampleCatmullRom(v_uv, u_texSize);",
-    "",
     "  float localContrast = max(max(df(E, B), df(E, H)), max(df(E, D), df(E, F)));",
     "  float gradFactor = 1.0 - smoothstep(4.5, 16.0, localContrast);",
     "",
@@ -281,12 +291,58 @@
     "    finalCol = clamp(finalCol + detail * 0.14, 0.0, 1.0);",
     "  }",
     "",
-    "  gl_FragColor = vec4(finalCol, 1.0);",
+    "  gl_FragColor = vec4(applyTimeOfDay(finalCol), 1.0);",
     "}"
   ].join("\n");
 
+  // 24h atmospheric lighting keyframes (hour, gainRGB, shadowRGB, saturation)
+  var TOD_KEYS = [
+    { h: 0.0,  g: [0.30, 0.38, 0.62], s: [0.015, 0.025, 0.065], sat: 0.74 },
+    { h: 4.5,  g: [0.32, 0.40, 0.64], s: [0.018, 0.028, 0.070], sat: 0.76 },
+    { h: 6.0,  g: [0.94, 0.77, 0.78], s: [0.042, 0.020, 0.045], sat: 1.05 },
+    { h: 8.5,  g: [1.00, 0.98, 0.94], s: [0.000, 0.000, 0.000], sat: 1.02 },
+    { h: 12.0, g: [1.00, 1.00, 1.00], s: [0.000, 0.000, 0.000], sat: 1.00 },
+    { h: 15.5, g: [1.02, 0.98, 0.92], s: [0.005, 0.002, 0.000], sat: 1.02 },
+    { h: 18.0, g: [1.08, 0.78, 0.56], s: [0.050, 0.015, 0.032], sat: 1.12 },
+    { h: 20.0, g: [0.46, 0.52, 0.78], s: [0.022, 0.030, 0.080], sat: 0.85 },
+    { h: 22.0, g: [0.30, 0.38, 0.62], s: [0.015, 0.025, 0.065], sat: 0.74 },
+    { h: 24.0, g: [0.30, 0.38, 0.62], s: [0.015, 0.025, 0.065], sat: 0.74 }
+  ];
+
+  function computeTodGrade(hour) {
+    var h = ((hour % 24) + 24) % 24;
+    var a = TOD_KEYS[0];
+    var b = TOD_KEYS[TOD_KEYS.length - 1];
+    for (var i = 0; i < TOD_KEYS.length - 1; i++) {
+      if (h >= TOD_KEYS[i].h && h <= TOD_KEYS[i + 1].h) {
+        a = TOD_KEYS[i];
+        b = TOD_KEYS[i + 1];
+        break;
+      }
+    }
+    var span = Math.max(0.0001, b.h - a.h);
+    var t = (h - a.h) / span;
+    // Smoothstep easing for natural twilight transitions
+    t = t * t * (3.0 - 2.0 * t);
+    return {
+      gain: [
+        a.g[0] + (b.g[0] - a.g[0]) * t,
+        a.g[1] + (b.g[1] - a.g[1]) * t,
+        a.g[2] + (b.g[2] - a.g[2]) * t
+      ],
+      shadow: [
+        a.s[0] + (b.s[0] - a.s[0]) * t,
+        a.s[1] + (b.s[1] - a.s[1]) * t,
+        a.s[2] + (b.s[2] - a.s[2]) * t
+      ],
+      sat: a.sat + (b.sat - a.sat) * t
+    };
+  }
+
   var state = {
-    mode: "soft", // soft | painterly | xbr | smooth | pixelated
+    mode: "soft",
+    todHour: 12.0,
+    todStrength: 0.0,
     glCanvas: null,
     gl: null,
     progDedither: null,
@@ -302,6 +358,10 @@
     failed: false,
     lastImageData: null
   };
+
+  function needsWebGL() {
+    return state.mode !== "pixelated" || state.todStrength > 0.001;
+  }
 
   function compileShader(gl, type, src) {
     var sh = gl.createShader(type);
@@ -412,7 +472,11 @@
       xTex: gl.getUniformLocation(progXbr, "u_tex"),
       xTexSize: gl.getUniformLocation(progXbr, "u_texSize"),
       xOutSize: gl.getUniformLocation(progXbr, "u_outSize"),
-      xMode: gl.getUniformLocation(progXbr, "u_mode")
+      xMode: gl.getUniformLocation(progXbr, "u_mode"),
+      xTodGain: gl.getUniformLocation(progXbr, "u_todGain"),
+      xTodShadow: gl.getUniformLocation(progXbr, "u_todShadow"),
+      xTodSat: gl.getUniformLocation(progXbr, "u_todSat"),
+      xTodStrength: gl.getUniformLocation(progXbr, "u_todStrength")
     };
     state.quadBuf = quadBuf;
     state.texSrc = texSrc;
@@ -429,7 +493,7 @@
   function syncCanvasVisibilityAndSize() {
     var src = document.getElementById("mycanvas");
     if (!src) return;
-    if (!state.ready || state.mode === "pixelated") {
+    if (!state.ready || !needsWebGL()) {
       src.style.display = "block";
       if (state.glCanvas) state.glCanvas.style.display = "none";
       return;
@@ -454,7 +518,7 @@
   }
 
   function renderFrame(imageData) {
-    if (!state.ready || state.mode === "pixelated") return false;
+    if (!state.ready || !needsWebGL()) return false;
     var gl = state.gl;
     var glc = state.glCanvas;
     var locs = state.locs;
@@ -480,7 +544,10 @@
 
     var deditherStrength = 0.0;
     var xbrMode = 3;
-    if (state.mode === "painterly") {
+    if (state.mode === "pixelated") {
+      deditherStrength = 0.0;
+      xbrMode = 0;
+    } else if (state.mode === "painterly") {
       deditherStrength = 0.85;
       xbrMode = 1;
     } else if (state.mode === "xbr") {
@@ -527,6 +594,12 @@
     gl.uniform2f(locs.xOutSize, glc.width, glc.height);
     gl.uniform1i(locs.xMode, xbrMode);
 
+    var tod = computeTodGrade(state.todHour);
+    gl.uniform3f(locs.xTodGain, tod.gain[0], tod.gain[1], tod.gain[2]);
+    gl.uniform3f(locs.xTodShadow, tod.shadow[0], tod.shadow[1], tod.shadow[2]);
+    gl.uniform1f(locs.xTodSat, tod.sat);
+    gl.uniform1f(locs.xTodStrength, state.todStrength);
+
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     return true;
   }
@@ -535,10 +608,10 @@
   CanvasRenderingContext2D.prototype.putImageData = function (imageData, dx, dy) {
     if (this && this.canvas && this.canvas.id === "mycanvas") {
       state.lastImageData = imageData;
-      if (!state.ready && !state.failed && state.mode !== "pixelated") {
+      if (!state.ready && !state.failed && needsWebGL()) {
         initWebGL(this.canvas);
       }
-      if (state.ready && state.mode !== "pixelated") {
+      if (state.ready && needsWebGL()) {
         renderFrame(imageData);
         return;
       }
@@ -553,7 +626,7 @@
       window.CC.handleResize = function () {
         var res = origResize.apply(this, arguments);
         syncCanvasVisibilityAndSize();
-        if (state.lastImageData && state.ready && state.mode !== "pixelated") {
+        if (state.lastImageData && state.ready && needsWebGL()) {
           renderFrame(state.lastImageData);
         }
         return res;
@@ -561,23 +634,37 @@
     }
   }
 
+  function redrawCurrent() {
+    var src = document.getElementById("mycanvas");
+    if (src && !state.ready && !state.failed && needsWebGL()) {
+      initWebGL(src);
+    }
+    hookResize();
+    syncCanvasVisibilityAndSize();
+    if (state.lastImageData) {
+      if (!needsWebGL() && window.CC && window.CC.ctx) {
+        origPutImageData.call(window.CC.ctx, state.lastImageData, 0, 0);
+      } else if (state.ready) {
+        renderFrame(state.lastImageData);
+      }
+    }
+  }
+
   window.LivingWorldsUpscaler = {
     setMode: function (mode) {
       var valid = { soft: 1, painterly: 1, xbr: 1, smooth: 1, pixelated: 1 };
       state.mode = valid[mode] ? mode : "soft";
-      var src = document.getElementById("mycanvas");
-      if (src && !state.ready && !state.failed && state.mode !== "pixelated") {
-        initWebGL(src);
-      }
-      hookResize();
-      syncCanvasVisibilityAndSize();
-      if (state.lastImageData) {
-        if (state.mode === "pixelated" && window.CC && window.CC.ctx) {
-          origPutImageData.call(window.CC.ctx, state.lastImageData, 0, 0);
-        } else if (state.ready) {
-          renderFrame(state.lastImageData);
-        }
-      }
+      redrawCurrent();
+    },
+    setTimeOfDay: function (hour, strength) {
+      var h = Number(hour);
+      var s = Number(strength);
+      if (!isFinite(h)) h = 12.0;
+      if (!isFinite(s)) s = 0.0;
+      var changed = Math.abs(state.todHour - h) > 0.0005 || Math.abs(state.todStrength - s) > 0.001;
+      state.todHour = h;
+      state.todStrength = Math.max(0.0, Math.min(1.0, s));
+      if (changed) redrawCurrent();
     },
     getMode: function () {
       return state.mode;

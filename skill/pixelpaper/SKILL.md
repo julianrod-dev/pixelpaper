@@ -38,6 +38,7 @@ The daemon watches `~/.config/pixelpaper/config.json` and applies changes **live
   "sync_time": true,
   "time": 12,
   "time_mult": 1,
+  "time_tint": true,
   "stretch": "horizontal",
   "fps": 30,
   "speed": 1.0,
@@ -58,10 +59,11 @@ The daemon watches `~/.config/pixelpaper/config.json` and applies changes **live
 - **Automatic modes:**
   - **Calendar mode (Living Worlds by month):** `"calendar_mode": true`, `"random_mode": false`
   - **Random rotation:** `"calendar_mode": false`, `"random_mode": true`, `"random_delay": <minutes>`, `"random_scope": "all" | "living-worlds" | "extra" | "custom"`
-- **Time of day (Living Worlds scenes):**
+- **Time of day (all sources):**
   - **Real clock:** `"sync_time": true`, `"time_mult": 1`
   - **Accelerated cycle:** `"sync_time": true`, `"time_mult": 60` (or `240`)
   - **Fixed hour:** `"sync_time": false`, `"time": <0..24>` (dawn `6`, morning `9`, noon `12`, sunset `18`, twilight `20`, night `23`)
+  - **Dynamic WebGL time-of-day tint (`time_tint`):** `true` (default) applies atmospheric 24h lighting to CanvasCycle Extra (day/dusk) and custom GIF/WebP/PNG/video scenes; Living Worlds `0`–`21` always use their authentic hand-painted 24h palettes.
 - **WebGL Upscaling Shader (`shader`):**
   - `"soft"` — painterly soft (pattern-aware de-dither + Hyllian xBR-lv2 + Catmull-Rom)
   - `"painterly"` — crisp painterly (de-dither + xBR-lv2 + micro-contrast)

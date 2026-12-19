@@ -366,6 +366,59 @@
 
   var randomTimer = null;
   var lastRandomConfig = "";
+  var todTimer = null;
+  var todState = {
+    enabled: true,
+    syncTime: true,
+    fixedHour: 12,
+    timeMult: 1,
+    offsetSec: 12 * 3600,
+    lastTickMs: 0,
+    activeKind: "living-worlds", // living-worlds | extra | custom
+    activeExtraBase: "day"
+  };
+
+  function computeTintStrength() {
+    if (!todState.enabled) return 0.0;
+    if (todState.activeKind === "living-worlds") return 0.0; // Native 24h palettes already handle lighting
+    if (todState.activeKind === "extra") {
+      if (todState.activeExtraBase === "night") return 0.0;
+      if (todState.activeExtraBase === "dusk") return 0.5;
+      return 1.0;
+    }
+    return 1.0; // custom GIF / WebP / PNG / video
+  }
+
+  function updateWebGLTimeOfDay() {
+    if (!window.LivingWorldsUpscaler || !window.LivingWorldsUpscaler.setTimeOfDay) return;
+    var strength = computeTintStrength();
+    if (strength <= 0.001) {
+      window.LivingWorldsUpscaler.setTimeOfDay(12.0, 0.0);
+      return;
+    }
+
+    var nowMs = Date.now();
+    if (todState.syncTime) {
+      if (todState.timeMult == 1) {
+        var d = new Date();
+        todState.offsetSec = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
+      } else {
+        var dtSec = todState.lastTickMs ? (nowMs - todState.lastTickMs) / 1000.0 : 0;
+        todState.offsetSec = (todState.offsetSec + dtSec * todState.timeMult) % 86400;
+      }
+    } else {
+      todState.offsetSec = (todState.fixedHour || 12) * 3600;
+    }
+    todState.lastTickMs = nowMs;
+
+    var hour = todState.offsetSec / 3600.0;
+    window.LivingWorldsUpscaler.setTimeOfDay(hour, strength);
+  }
+
+  function ensureTodTimer() {
+    if (todTimer) return;
+    todTimer = setInterval(updateWebGLTimeOfDay, 1000);
+  }
 
   function pickRandomFromPool(pool, currentKey) {
     if (!pool || pool.length === 0) return null;
@@ -380,12 +433,23 @@
   function activateSceneKey(key, cfg) {
     var s = String(key);
     if (s.indexOf("custom:") === 0) {
+      todState.activeKind = "custom";
+      todState.activeExtraBase = "day";
+      updateWebGLTimeOfDay();
       loadCustom(s.slice(7), { speed: cfg.speed, fps: cfg.fps });
     } else if (s.indexOf("extra:") === 0) {
-      window.CC.switchExtraScene(s.slice(6));
+      var extraId = s.slice(6);
+      var extraMeta = window.CC.findExtraScene ? window.CC.findExtraScene(extraId) : null;
+      todState.activeKind = "extra";
+      todState.activeExtraBase = (extraMeta && extraMeta.baseTime) ? extraMeta.baseTime : "day";
+      updateWebGLTimeOfDay();
+      window.CC.switchExtraScene(extraId);
     } else {
       var num = parseInt(s, 10);
       if (isNaN(num) || num < 0 || num >= scenes.length) num = 0;
+      todState.activeKind = "living-worlds";
+      todState.activeExtraBase = "day";
+      updateWebGLTimeOfDay();
       window.CC.switchScene(num);
     }
   }
@@ -415,15 +479,26 @@
         window.CC.stopSceneAudio();
       }
 
+      todState.enabled = cfg.time_tint !== false;
+      todState.syncTime = !!cfg.sync_time;
+      todState.fixedHour = cfg.time !== undefined ? cfg.time : 12;
+      todState.timeMult = cfg.time_mult || 1;
+      todState.lastTickMs = Date.now();
+
       if (cfg.sync_time) {
         window.CC.syncTime = true;
         var now = new Date();
-        window.CC.timeOffset = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+        var sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+        window.CC.timeOffset = sec;
+        todState.offsetSec = sec;
       } else {
         window.CC.syncTime = false;
-        window.CC.timeOffset = (cfg.time || 12) * 3600;
+        var fixedSec = (cfg.time || 12) * 3600;
+        window.CC.timeOffset = fixedSec;
+        todState.offsetSec = fixedSec;
       }
       window.CC.timeMult = cfg.time_mult || 1;
+      ensureTodTimer();
 
       if (window.LivingWorldsUpscaler) {
         window.LivingWorldsUpscaler.setMode(cfg.shader || "soft");
@@ -437,6 +512,8 @@
       }
 
       if (cfg.calendar_mode) {
+        todState.activeKind = "living-worlds";
+        updateWebGLTimeOfDay();
         window.CC.switchScene(window.CC.findSceneByMonth());
       } else if (cfg.random_mode && cfg.random_pool && cfg.random_pool.length > 0) {
         if (randomKey !== lastRandomConfig) {
@@ -449,11 +526,14 @@
           };
           next();
           randomTimer = setInterval(next, Math.max(1, cfg.random_delay || 10) * 60 * 1000);
+        } else {
+          updateWebGLTimeOfDay();
         }
       } else {
         activateSceneKey(cfg.scene, cfg);
       }
 
+      updateWebGLTimeOfDay();
       window.CC.handleResize();
     }
   };
